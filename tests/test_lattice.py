@@ -68,3 +68,13 @@ class LatticeTest(unittest.TestCase):
         self.assertEqual(len(arcs), 1)
         self.assertAlmostEqual(arcs[0][2], .4)
         self.assertAlmostEqual(arcs[0][3], math.log(2. * math.pi) + 2., places=6)
+
+    def test_negative_epsilon_cycle_is_reported(self):
+        import struct
+        from test_align_cli import fm, graph, model
+        fst = bytearray(graph())
+        fst[-40:-32] = struct.pack("<q", 3)
+        fst.extend(struct.pack("<iifi", 0, 0, -1., 1))
+        dec = _native._GmmDecoder(model(), bytes(fst))
+        with self.assertRaisesRegex(ValueError, "epsilon cycle"):
+            dec.raw_lattice(b"\0B" + fm([[0.]]), .1, 16., 0, 1000, .5, 6., True, 25)

@@ -169,6 +169,60 @@ impl EpsilonRemoval {
     }
 }
 
+pub(crate) fn remove_local(
+    fst: &mut VectorFst<TropicalWeight>,
+    log: bool,
+    log_mass: bool,
+) -> PyResult<()> {
+    let Some(start) = fst.start() else {
+        return Ok(());
+    };
+    let mut states = Vec::with_capacity(fst.num_states());
+    for s in 0..fst.num_states() as StateId {
+        let final_cost = fst
+            .final_weight(s)
+            .map_err(invalid)?
+            .map_or(f32::INFINITY, |w| *w.value());
+        let arcs = fst.pop_trs(s).map_err(invalid)?;
+        states.push(State {
+            incoming: usize::from(s == start),
+            outgoing: arcs.len() + usize::from(final_cost != f32::INFINITY),
+            final_cost,
+            arcs,
+        });
+    }
+    for s in 0..states.len() {
+        for i in 0..states[s].arcs.len() {
+            let t = states[s].arcs[i].nextstate as usize;
+            states
+                .get_mut(t)
+                .ok_or_else(|| PyValueError::new_err("invalid destination state"))?
+                .incoming += 1;
+        }
+    }
+    let mut graph = EpsilonRemoval {
+        states,
+        log,
+        log_mass,
+    };
+    graph.run();
+    for (i, state) in graph.states.into_iter().enumerate() {
+        let s = i as StateId;
+        if state.final_cost == f32::INFINITY {
+            fst.delete_final_weight(s).map_err(invalid)?;
+        } else {
+            fst.set_final(s, state.final_cost).map_err(invalid)?;
+        }
+        for arc in state.arcs {
+            if arc.nextstate != DEAD {
+                fst.add_tr(s, arc).map_err(invalid)?;
+            }
+        }
+    }
+    connect(fst).map_err(invalid)?;
+    Ok(())
+}
+
 #[pyfunction]
 pub(crate) fn fst_rm_eps_local<'py>(
     py: Python<'py>,
@@ -183,52 +237,7 @@ pub(crate) fn fst_rm_eps_local<'py>(
     }
     let bytes = py.detach(|| {
         let (mut fst, symbols) = load_vector(data)?;
-        let Some(start) = fst.start() else {
-            return save_vector(&fst, symbols);
-        };
-        let mut states = Vec::with_capacity(fst.num_states());
-        for s in 0..fst.num_states() as StateId {
-            let final_cost = fst
-                .final_weight(s)
-                .map_err(invalid)?
-                .map_or(f32::INFINITY, |w| *w.value());
-            let arcs = fst.pop_trs(s).map_err(invalid)?;
-            states.push(State {
-                incoming: usize::from(s == start),
-                outgoing: arcs.len() + usize::from(final_cost != f32::INFINITY),
-                final_cost,
-                arcs,
-            });
-        }
-        for s in 0..states.len() {
-            for i in 0..states[s].arcs.len() {
-                let t = states[s].arcs[i].nextstate as usize;
-                states
-                    .get_mut(t)
-                    .ok_or_else(|| PyValueError::new_err("invalid destination state"))?
-                    .incoming += 1;
-            }
-        }
-        let mut graph = EpsilonRemoval {
-            states,
-            log,
-            log_mass,
-        };
-        graph.run();
-        for (i, state) in graph.states.into_iter().enumerate() {
-            let s = i as StateId;
-            if state.final_cost == f32::INFINITY {
-                fst.delete_final_weight(s).map_err(invalid)?;
-            } else {
-                fst.set_final(s, state.final_cost).map_err(invalid)?;
-            }
-            for arc in state.arcs {
-                if arc.nextstate != DEAD {
-                    fst.add_tr(s, arc).map_err(invalid)?;
-                }
-            }
-        }
-        connect(&mut fst).map_err(invalid)?;
+        remove_local(&mut fst, log, log_mass)?;
         save_vector(&fst, symbols)
     })?;
     Ok(PyBytes::new(py, &bytes))

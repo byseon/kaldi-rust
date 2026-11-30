@@ -226,7 +226,8 @@ def run(args):
     # OpenFst supplies these programs in upstream Kaldi's tools directory.
     # Graph construction under the Rust backend uses the wheel implementations.
     command_groups = dict(groups)
-    graph_programs = ("fstcompile", "fstarcsort", "fstconvert")
+    graph_programs = ("fstcompile", "fstarcsort", "fstconvert", "fstprint", "fstproject",
+                      "fstinfo", "fstcompose", "fstrandgen", "fstrmepsilon", "fsttopsort")
     if args.backend == "rust":
         command_groups["openfst-graph-tools"] = graph_programs
     for group, names in command_groups.items():
@@ -257,7 +258,7 @@ def run(args):
             link.symlink_to(target)
 
     root = shlex.quote(str(work))
-    projection_compat = openfst_projection(
+    projection_compat = args.backend == "reference" and openfst_projection(
         guard, [source / "tools/openfst/bin/fstproject", bin_dir / "fstproject", shutil.which("fstproject")])
     # Some recipe subprocesses source path.sh a second time.
     (recipe / "path.sh").write_text(

@@ -4,16 +4,16 @@ The upstream recipe trains a recognizer on `train-clean-5` and tests it on `dev-
 
 ## Wheel-only execution
 
-The runner builds a command directory from the installed distribution's entry points. Missing executables declared by upstream fail immediately, including inside shell pipelines. Original Bash, Perl and Python recipe scripts, FLAC and external OpenFst commands still participate. The upstream Makefiles declare 518 unique Kaldi executables in 20 executable directories. This inventory measures command availability. Individual options, formats and algorithms need their own tests.
+The runner builds a command directory from the installed distribution's entry points. Missing executables declared by upstream fail immediately, including inside shell pipelines. The original Bash, Perl and Python scripts orchestrate the commands. FLAC decodes the audio. The Rust wheel also supplies the OpenFst commands used to build and validate language directories. The upstream Makefiles declare 518 unique Kaldi executables in 20 executable directories. This inventory measures command availability. Individual options, formats and algorithms need their own tests.
 
-Development wheels ran stages 0–6, from dictionary and LM preparation, MFCCs and CMVN through monophone, delta-triphone, LDA+MLLT and speaker-adaptive training. Monophone, triphone and LDA+MLLT alignment each covered all 1,519 utterances and 1,909,193 frames. The runner preserved the artifacts between stages when installing a wheel containing the next commands.
+Development wheels ran stages 0–7, from dictionary and LM preparation, MFCCs and CMVN through monophone, delta-triphone, LDA+MLLT and speaker-adaptive training. Monophone, triphone, LDA+MLLT and speaker-adapted alignment each covered all 1,519 utterances and 1,909,193 frames. The runner preserved the artifacts between stages when installing a wheel containing the next commands.
 
 | Split | Utterances | MFCC frames | Chapter-level speaker IDs |
 | --- | ---: | ---: | ---: |
 | train_clean_5 | 1,519 | 1,909,193 | 29 |
 | dev_clean_2 | 1,089 | 730,948 | 38 |
 
-With the wheel's own 40-iteration monophone model and its own held-out feature archives, Rust decoded all 1,089 test utterances with complete tracebacks. At acoustic scale 0.1 the result was **50.06% WER** (379 insertions, 2,593 deletions, 7,109 substitutions, 20,138 reference words). Upstream `utils/mkgraph.sh` built the decoding HCLG from that Rust model. The strict training run compiled the transcript-constrained training graphs with Rust.
+The first controlled test fixed the decoding graph to a C++-built graph and exercised Rust training, feature processing and search. The follow-up started with the pronunciation dictionary, source ARPA, trained Rust model and tree, and also built the graph in Rust.
 
 ### Rebuild the word-search graph
 
@@ -30,6 +30,15 @@ Start with the prepared recipe directory `S5` and the downloaded small trigram. 
 ```
 
 The Rust-built lexicon was byte-identical to the reference (39,556,198 bytes, SHA-256 `cafea7fe1ebb77e021e943d86d68162170ab4199a0ebf9340f81b9a4ef7790b6`).
+
+The in-process Rust API `kaldi_rust.build_hclg` takes the two binary FSTs, tree, acoustic model and phone disambiguation IDs. It builds a static ConstFst without invoking the recipe or any external FST programs. See the [Python example](../README.md#what-runs-today).
+
+| Rust-trained model | Rust HCLG size | Native graph WER | Rust graph WER | Identical held-out transcripts |
+| --- | ---: | ---: | ---: | ---: |
+| Monophone | 475,221,021 bytes | 10,081 / 20,138 (50.06%) | 10,081 / 20,138 (50.06%) | 1,089 / 1,089 |
+| Delta triphone | 486,108,617 bytes | 6,155 / 20,138 (30.56%) | 6,155 / 20,138 (30.56%) | 1,089 / 1,089 |
+
+All four runs used the same Rust decoder, features and fixed search settings (beam 10, acoustic scale 0.1). Each completed all 730,948 frames, with zero partial tracebacks. The final HCLG files have different hashes from the upstream files. In an exhaustive comparison of the preceding lexical-language graph (LG), all 1,876,241 reachable states, 4,849,156 arcs and 122,040 final states matched under renumbering, including every arc and final weight. The approximate-subset tie order during determinization mattered: an earlier build gave the same triphone WER but changed one utterance's transcription.
 
 ## Comparisons using reference artifacts
 
@@ -61,7 +70,7 @@ uv pip install dist/kaldi_rust-0.1.0a2-*.whl
   --work-dir target/mini-features --features-only --max-jobs 2
 ```
 
-Ensure the upstream recipe's non-Kaldi utilities are available on PATH. In particular it needs the OpenFst utilities, FLAC and the shell tools expected by the recipe. For a C++ comparison, change the backend to `reference`, the binary directory to `"$NATIVE_BIN"` and choose a fresh work directory. Each run writes `run.log`, `result.json` and a per-command `cli-inventory.json`. The C++ LM rescoring wrapper in the pinned recipe expects an older OpenFst spelling for output projection. For OpenFst 1.8.4 the equivalent argument is `--project_type=output`.
+Ensure the upstream recipe's non-Kaldi utilities are available on PATH. For the Rust run use the wheel's graph tools, FLAC and the shell utilities expected by the recipe. Corpus downloads also require wget for files absent from the cache. For a C++ comparison, change the backend to `reference`, the binary directory to `"$NATIVE_BIN"` and choose a fresh work directory. Each run writes `run.log`, `result.json` and a per-command `cli-inventory.json`. The C++ LM rescoring wrapper in the pinned recipe expects an older OpenFst spelling for output projection. For OpenFst 1.8.4 the equivalent argument is `--project_type=output`.
 
 To continue a full Rust run after installing another development wheel, repeat the original command with `--resume-stage N`, using the same work directory, backend and stop stage. The runner verifies earlier outputs, builds a fresh command directory, and saves the new log and inventory under `attempts/`.
 

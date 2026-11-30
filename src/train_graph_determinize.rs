@@ -192,7 +192,7 @@ pub(super) fn finish(fst: &mut Fst, hmm: &Hmm, remove_eps: bool, reorder: bool) 
         }
     }
     if disambig && remove_eps {
-        rm_epsilon::rm_epsilon(fst).map_err(invalid)?;
+        crate::graph_eps::remove_local(fst, false, false)?;
     }
     let table = encode(fst, EncodeType::EncodeWeightsAndLabels).map_err(invalid)?;
     // Encoded labels may become nondeterministic after removing disambiguation.

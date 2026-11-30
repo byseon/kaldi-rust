@@ -16,6 +16,11 @@ classifiers = [
 ]
 
 [project.scripts]
+fstinfo = "kaldi_rust.fst_validation_cli:fstinfo"
+fstcompose = "kaldi_rust.fst_validation_cli:fstcompose"
+fstrmepsilon = "kaldi_rust.fst_validation_cli:fstrmepsilon"
+fsttopsort = "kaldi_rust.fst_validation_cli:fsttopsort"
+fstrandgen = "kaldi_rust.fst_validation_cli:fstrandgen"
 fstproject = "kaldi_rust.fst_compile_cli:fstproject"
 fstprint = "kaldi_rust.fst_compile_cli:fstprint"
 lattice-to-phone-lattice = "kaldi_rust.lattice_lm_cli:lattice_to_phone_lattice"

@@ -1,6 +1,8 @@
 //! Kaldi's weighted subsequential determinization with input-epsilon closure.
 //! See upstream fstext/determinize-star-inl.h (Apache-2.0).
+mod buckets;
 use crate::fst_tools::{load_vector, save_vector};
+use buckets::Buckets;
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes};
 use rustfst::prelude::*;
 use std::collections::{HashMap, VecDeque};
@@ -9,6 +11,7 @@ use std::rc::Rc;
 type Fst = VectorFst<TropicalWeight>;
 const ABSENT: StateId = StateId::MAX;
 const LONG: Label = 1 << (Label::BITS - 1);
+const MAX_INLINE: Label = (1 << 30) - 1;
 
 fn invalid(message: impl ToString) -> PyErr {
     PyValueError::new_err(message.to_string())
@@ -60,7 +63,7 @@ impl Strings {
     fn intern(&mut self, labels: &[Label]) -> Label {
         match labels {
             [] => 0,
-            [label] => *label,
+            [label] if *label <= MAX_INLINE => *label,
             _ => {
                 if let Some(id) = self.ids.get(labels) {
                     return *id;
@@ -76,7 +79,7 @@ impl Strings {
 
     fn append(&mut self, id: Label, label: Label) -> Label {
         if id == 0 {
-            label
+            self.intern(&[label])
         } else if label == 0 {
             id
         } else {
@@ -92,7 +95,7 @@ impl Strings {
         }
         match &self.labels(&id)[prefix_len..] {
             [] => 0,
-            [label] => *label,
+            [label] if *label <= MAX_INLINE => *label,
             rest => {
                 let rest = rest.to_vec();
                 self.intern(&rest)
@@ -233,11 +236,29 @@ enum Seed {
     Many(Rc<[Element]>),
 }
 
-type SavedSubset = (Rc<[Element]>, StateId);
+// Kaldi's string repository puts long strings in its low index range,
+// reserves max/2 for the empty sequence, and stores singleton labels above it.
+fn subset_hash(elems: &[Element]) -> u64 {
+    let mut value = 0_u64;
+    let mut factor = 1_u64;
+    for elem in elems {
+        let id = match elem.output {
+            0 => (i32::MAX / 2) as u32,
+            id if id & LONG == 0 => id + (1 << 30),
+            id => id ^ LONG,
+        };
+        value = value
+            .wrapping_mul(factor)
+            .wrapping_add(u64::from(elem.state) + 103333 * u64::from(id));
+        factor = factor.wrapping_mul(23531);
+    }
+    value
+}
 
 struct Subsets {
     singles: Vec<StateId>,
-    groups: HashMap<u64, Vec<SavedSubset>>,
+    saved: Vec<Option<Rc<[Element]>>>,
+    buckets: Buckets,
     work: Vec<(StateId, Seed)>,
     arcs: Vec<Vec<OutputArc>>,
 }
@@ -246,7 +267,8 @@ impl Subsets {
     fn new(count: usize) -> Self {
         Self {
             singles: vec![ABSENT; count],
-            groups: HashMap::new(),
+            saved: Vec::new(),
+            buckets: Buckets::new(count),
             work: Vec::new(),
             arcs: Vec::new(),
         }
@@ -254,6 +276,7 @@ impl Subsets {
 
     fn intern(&mut self, elems: &[Element], opts: Options) -> StateId {
         let next = self.arcs.len() as StateId;
+        let hash = subset_hash(elems);
         let seed = if elems.len() == 1 {
             let state = elems[0].state;
             let id = &mut self.singles[state as usize];
@@ -261,32 +284,26 @@ impl Subsets {
                 return *id;
             }
             *id = next;
+            self.saved.push(None);
             Seed::Single(state)
         } else {
-            // Hash only the exact state/string keys. Weight equivalence uses
-            // delta on the original floats and can cross any quantization bin.
-            let mut hash = 0_u64;
-            for e in elems {
-                hash = hash
-                    .wrapping_mul(1_000_003)
-                    .wrapping_add((u64::from(e.state) << 32) | u64::from(e.output));
-            }
-            let group = self.groups.entry(hash).or_default();
-            // Kaldi's hash bucket looks up the most recently inserted subset
-            // first when more than one earlier weight vector lies within delta.
-            for (known, id) in group.iter().rev() {
+            for id in self.buckets.candidates(hash) {
+                let Some(known) = &self.saved[id as usize] else {
+                    continue;
+                };
                 if known.len() == elems.len()
                     && known.iter().zip(elems).all(|(a, b)| {
                         a.state == b.state && a.output == b.output && opts.equal(a.weight, b.weight)
                     })
                 {
-                    return *id;
+                    return id;
                 }
             }
             let values: Rc<[Element]> = Rc::from(elems);
-            group.push((values.clone(), next));
+            self.saved.push(Some(values.clone()));
             Seed::Many(values)
         };
+        self.buckets.insert(hash);
         self.arcs.push(Vec::new());
         self.work.push((next, seed));
         next
@@ -336,7 +353,7 @@ fn transition(
     let length = common.len();
     let output = match common {
         [] => 0,
-        [label] => *label,
+        [label] if *label <= MAX_INLINE => *label,
         many => {
             let copy = many.to_vec();
             strings.intern(&copy)
@@ -476,13 +493,14 @@ fn determinize(fst: Fst, opts: Options) -> PyResult<Fst> {
         }
     }
     drop(fst);
-    drop(index.groups);
+    drop(index.buckets);
+    drop(index.saved);
     drop(index.singles);
     emit(index.arcs, &strings)
 }
 
 #[pyfunction]
-fn fst_determinize_star(
+pub(crate) fn fst_determinize_star(
     py: Python<'_>,
     data: &[u8],
     log: bool,

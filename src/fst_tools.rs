@@ -115,7 +115,11 @@ fn attach_symbols(data: &mut Vec<u8>, tables: Symbols<'_>, type_header: usize) {
 }
 
 #[pyfunction]
-fn fst_arc_sort<'py>(py: Python<'py>, data: &[u8], input: bool) -> PyResult<Bound<'py, PyBytes>> {
+pub(crate) fn fst_arc_sort<'py>(
+    py: Python<'py>,
+    data: &[u8],
+    input: bool,
+) -> PyResult<Bound<'py, PyBytes>> {
     let bytes = py.detach(|| {
         let (mut fst, syms) = load_vector(data)?;
         // Current OpenFst compares the opposite label on ties. Two stable
@@ -137,7 +141,7 @@ fn fst_arc_sort<'py>(py: Python<'py>, data: &[u8], input: bool) -> PyResult<Boun
 }
 
 #[pyfunction]
-fn fst_convert_type<'py>(
+pub(crate) fn fst_convert_type<'py>(
     py: Python<'py>,
     data: &[u8],
     constant: bool,

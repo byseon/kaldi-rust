@@ -29,13 +29,25 @@ The wheel has run the original mini-LibriSpeech recipe through monophone, delta-
 
 The Rust port still needs coverage for online recognition, neural-network training and many other Kaldi commands. The native CPU reference and wheel results are reported separately in the benchmark.
 
-```python
-from kaldi_rust import read_matrix, write_matrix
+With a prepared static lexicon and grammar, the Python API builds the word-search graph in memory. Its inputs and output use Kaldi and OpenFst binary formats.
 
-write_matrix("features.mat", [[1.0, 2.0], [3.0, 4.0]])
-features = read_matrix("features.mat")
-write_matrix("features-double.mat", features, double_precision=True)
+```python
+from pathlib import Path
+from kaldi_rust import build_hclg
+
+lang = Path("data/lang_test_tgsmall")
+model = Path("exp/tri1")
+graph = build_hclg(
+    (lang / "L_disambig.fst").read_bytes(),
+    (lang / "G.fst").read_bytes(),
+    (model / "tree").read_bytes(),
+    (model / "final.mdl").read_bytes(),
+    list(map(int, (lang / "phones/disambig.int").read_text().split())),
+)
+Path("HCLG.fst").write_bytes(graph)
 ```
+
+Across 1,089 held-out utterances, the Rust-built graphs reproduced every transcription obtained with upstream-built graphs for both a Rust-trained monophone model (50.06% WER) and delta-triphone model (30.56% WER).
 
 ## Compatibility milestones
 

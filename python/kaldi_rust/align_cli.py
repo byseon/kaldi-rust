@@ -21,9 +21,33 @@ def _graph(stream):
     if not header.startswith(_VECTOR_TAG):
         raise ValueError("expected a binary vector FST with standard arcs")
     version, flags, _, start, states, _ = struct.unpack("<iiQqqq", header[len(_VECTOR_TAG):])
-    if version != 2 or flags != 0 or states < 0 or start >= states:
-        raise ValueError("expected a version-2 vector FST without symbol tables or alignment padding")
+    if version != 2 or flags & ~3 or states < 0 or start < -1 or start >= states:
+        raise ValueError("expected an unaligned version-2 standard vector FST")
     buffer = bytearray(header)
+    # Standard vector FSTs can carry one symbol table for each label side.
+    # Skip their typed fields to find the end of the archive entry, and keep
+    # the original bytes so graph transforms can round-trip sparse symbol IDs.
+    def take(count):
+        if count < 0:
+            raise ValueError("negative field length in FST symbol table")
+        value = _read_exact(stream, count)
+        buffer.extend(value)
+        return value
+
+    def string():
+        take(struct.unpack("<i", take(4))[0])
+
+    for bit in (1, 2):
+        if flags & bit:
+            if struct.unpack("<i", take(4))[0] != 2125658996:
+                raise ValueError("invalid FST symbol table")
+            string()
+            _, size = struct.unpack("<qq", take(16))
+            if size < 0:
+                raise ValueError("negative FST symbol count")
+            for _ in range(size):
+                string()
+                take(8)
     for _ in range(states):
         state = _read_exact(stream, 12)
         num_arcs = struct.unpack_from("<q", state, 4)[0]
@@ -35,7 +59,7 @@ def _graph(stream):
 
 
 def _graphs(spec):
-    name, _ = _specifier(spec, "ark", {"s", "cs"})
+    name, _ = _specifier(spec, "ark", {"s", "cs", "p"})
     with _input(name) as stream:
         while True:
             char = stream.read(1)

@@ -21,6 +21,10 @@ class DeterminizeStarTest(unittest.TestCase):
         final_chain = vector([(INF, [(0, 9, 1.0, 1)]), (0.5, [])])
         self.assertEqual(states(_native.fst_determinize_star(bytes(final_chain), False, 1/1024, -1)),
                          [(INF, [(0, 9, 1.5, 1)]), (0.0, [])])
+        large = 2**30 + 4
+        graph = vector([(INF, [(0, large, 0., 1)]), (INF, [(1, large, 0., 2)]), (0., [])])
+        expected = [(INF, [(1, large, 0., 2)]), (0., []), (INF, [(0, large, 0., 1)])]
+        self.assertEqual(states(_native.fst_determinize_star(bytes(graph), True, 1/1024, -1)), expected)
 
     def test_multiple_paths_and_bounded_epsilon_cycle(self):
         parallel = bytes(vector([(INF, [(1, 4, 0.5, 1), (1, 4, 1.0, 1)]), (0.0, [])]))
@@ -95,3 +99,24 @@ class DeterminizeStarTest(unittest.TestCase):
                 ours = _native.fst_determinize_star(graph, log == "true", 1/1024, -1)
                 (root/"ours").write_bytes(ours)
                 subprocess.run([native/"fstequal", root/"ref", root/"ours"], check=True)
+
+    @unittest.skipUnless(os.environ.get("KALDI_RUST_NATIVE_BIN"), "requires native OpenFst")
+    def test_symbol_tables_in_ark_and_scp(self):
+        native = Path(os.environ["KALDI_RUST_NATIVE_BIN"]).resolve()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            syms = root/"syms"
+            syms.write_text("<eps> 0\nphone 8\nword 323\n")
+            graph = subprocess.run([native/"fstcompile", f"--isymbols={syms}", f"--osymbols={syms}",
+                                    "--keep_isymbols=true", "--keep_osymbols=true"],
+                                   input=b"0 1 phone word\n1\n", capture_output=True, check=True).stdout
+            command = [sys.executable, "-c", "from kaldi_rust.determinize_cli import fstdeterminizestar; fstdeterminizestar()"]
+            ark, scp = root/"graphs.ark", root/"graphs.scp"
+            subprocess.run(command + ["ark:-", f"ark,scp:{ark},{scp}"], input=b"one "+graph+b"two "+graph, check=True)
+            second = subprocess.run(command + [f"scp:{scp}", "ark:-"], capture_output=True, check=True)
+            self.assertEqual(second.stdout, ark.read_bytes())
+            obj = _native.fst_determinize_star(graph, False, 1/1024, -1)
+            self.assertEqual(second.stdout, b"one "+obj+b"two "+obj)
+            (root/"out.fst").write_bytes(obj)
+            printed = subprocess.run([native/"fstprint", root/"out.fst"], capture_output=True, check=True)
+            self.assertIn(b"phone\tword", printed.stdout)

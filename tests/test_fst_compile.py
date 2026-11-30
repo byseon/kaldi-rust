@@ -53,3 +53,19 @@ class CompileTest(unittest.TestCase):
         for bad in ("1 2 3\n", "1 2 -4 0\n", "1 2 4 5 1 2\n"):
             with self.assertRaises(ValueError):
                 _native.fst_compile(bad, "", "", "", False, False, False, False)
+
+    def test_text_projection_and_embedded_labels(self):
+        with tempfile.TemporaryDirectory() as name:
+            d = Path(name)
+            phone, word = d/"sym.p", d/"sym.w"
+            phone.write_text("<eps> 0\nK 7\n")
+            word.write_text("<eps> 0\nCAT 21\n")
+            fst = _native.fst_compile("1 2 K CAT 1.23456789\n2\n", str(phone),str(word),"",
+                                      False,False,True,True)
+            text = lambda fst,numeric,acceptor: _native.fst_print(
+                fst, "", "", "", numeric, acceptor, False, "", "\t", "", "")
+            self.assertEqual(text(fst,False,True), b"0\t1\tK\tCAT\t1.23456788\n1\n")
+            self.assertEqual(text(fst,True,False), b"0\t1\t7\t21\t1.23456788\n1\n")
+            out = _native.fst_project(fst,True)
+            self.assertEqual(text(out,False,True), b"0\t1\tCAT\t1.23456788\n1\n")
+            self.assertEqual(text(_native.fst_project(fst,False),False,True), b"0\t1\tK\t1.23456788\n1\n")

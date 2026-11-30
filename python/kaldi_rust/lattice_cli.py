@@ -132,6 +132,9 @@ def lattice_to_post():
 def _determinize(lattice, beam, acwt, delta, max_mem, ratio=0.9, attempts=20, unpruned=False,
                  phone_decoder=None):
     import sys
+    if attempts < 1 or not 0 < ratio <= 1:
+        raise ValueError("determinization requires positive attempts and a beam ratio in (0, 1]")
+    max_mem = max(0, max_mem)
     for attempt in range(attempts):
         try:
             source = lattice.pruned(beam, acwt) if attempt else lattice

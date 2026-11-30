@@ -48,6 +48,24 @@ class HmmGraphTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unknown transition"):
             _native.add_hmm_self_loops(h, model, [], 1., True)
 
+    def test_standalone_hclg_decodes_the_grammar_word(self):
+        from kaldi_rust import build_hclg
+        topo = """<Topology> <TopologyEntry> <ForPhones> 1 2 </ForPhones>
+        <State> 0 <PdfClass> 0 <Transition> 0 0.75 <Transition> 1 0.25 </State>
+        <State> 1 </State> </TopologyEntry> </Topology>"""
+        model, tree = _native.initialize_mono(topo, 1)
+        lexicon = fst_bytes([(0., [(1, 10, 0., 0), (2, 20, 0., 0)])])
+        for word in (10, 20):
+            grammar = fst_bytes([(math.inf, [(word, word, 0., 1)]), (0., [])])
+            graph = build_hclg(lexicon, grammar, tree, model, [])
+            self.assertIn(b"const", graph[:16])
+            decoder = _native._GmmDecoder(model, graph)
+            frames = _native._encode_feature_matrix([[0.]] * 3, False, False, 1)
+            words, alignment, final = decoder.decode(frames, .1, 10., 1, 100, .5, False)
+            self.assertTrue(final)
+            self.assertEqual(words, [word])
+            self.assertEqual(len(alignment), 3)
+
     def test_left_biphone_grammar_calls(self):
         labels = [11, 10, 1, 14, 2, 12]
         graph = fst_bytes([(math.inf, [(p, p, 0., i+1)]) for i, p in enumerate(labels)] + [(0., [])])

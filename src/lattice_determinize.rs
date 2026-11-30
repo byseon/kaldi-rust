@@ -196,7 +196,7 @@ impl KaldiLattice {
         if !beam.is_finite()
             || beam <= 0.
             || !acoustic_scale.is_finite()
-            || acoustic_scale <= 0.
+            || acoustic_scale == 0.
             || !delta.is_finite()
             || delta <= 0.
         {

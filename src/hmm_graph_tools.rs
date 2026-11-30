@@ -12,7 +12,7 @@ mod context;
 type ContextOutput = (Py<PyBytes>, Py<PyBytes>, Vec<u32>);
 
 #[pyfunction(signature = (data,disambig,width,central,binary,nonterm=-1))]
-fn fst_compose_context(
+pub(crate) fn fst_compose_context(
     py: Python<'_>,
     data: &[u8],
     disambig: Vec<i32>,
@@ -133,7 +133,7 @@ fn phone_fst(hmm: &Hmm, phone: usize, pdfs: &[usize], scale: f32) -> PyResult<Fs
         }
     }
     if epsilon {
-        rm_epsilon::rm_epsilon(&mut fst).map_err(invalid)?;
+        crate::graph_eps::remove_local(&mut fst, false, false)?;
     }
     if scale != 1. {
         for s in 0..fst.num_states() as u32 {
@@ -195,7 +195,7 @@ fn append_phone(graph: &mut Fst, phone: &mut Fst, label: u32) -> PyResult<Tr<Tro
 }
 
 #[pyfunction]
-fn make_h_transducer(
+pub(crate) fn make_h_transducer(
     py: Python<'_>,
     ilabels: &[u8],
     tree: &[u8],
@@ -283,7 +283,7 @@ fn make_h_transducer(
 }
 
 #[pyfunction]
-fn add_hmm_self_loops(
+pub(crate) fn add_hmm_self_loops(
     py: Python<'_>,
     data: &[u8],
     model: &[u8],

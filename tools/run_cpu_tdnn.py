@@ -45,6 +45,34 @@ def verify_scores(s5):
     return {"scores": scores, "model_bytes": model.stat().st_size, "reference_sentences": 1089}
 
 
+def verify_run(s5, work):
+    evidence = verify_scores(s5)
+    experiment = s5 / "exp/chain2/tdnn1a_sp"
+    schedule = (experiment / "schedule.txt").read_text().splitlines()
+    n = len(schedule)
+    if not n or f"will train for 4.0 epochs = {n} iterations" not in (work / "tdnn.log").read_text():
+        raise ValueError("missing four-epoch training schedule")
+    jobs, frames = [], 0
+    for i, line in enumerate(schedule):
+        entry = re.match(r"iter=(\d+); num_jobs=(\d+);", line)
+        if not entry or int(entry[1]) != i or int(entry[2]) == 0:
+            raise ValueError(f"invalid training schedule at iteration {i}")
+        count = int(entry[2])
+        jobs.append(count)
+        for j in range(1, count + 1):
+            path = experiment / f"log/train.{i}.{j}.log"
+            log = path.read_text()
+            obj = re.search(r"Overall average objective function for 'output-default' is (.*?) over (\d+) frames", log)
+            if (not obj or not math.isfinite(float(obj[1].split()[-1])) or int(obj[2]) == 0
+                    or "# Ended (code 0)" not in log or "--use-gpu=no" not in log):
+                raise ValueError(f"missing successful CPU training update: {path}")
+            frames += int(obj[2])
+    evidence["training"] = dict(epochs=4.0, iterations=n, jobs_per_iteration=jobs,
+                                successful_jobs=sum(jobs), objective_frames=frames)
+    evidence["cpu_scheduling"] = json.loads((work / "cpu-scheduling.json").read_text())
+    return evidence
+
+
 def record(path, summary):
     temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     temporary.write_text(json.dumps(summary, indent=2) + "\n")
@@ -353,7 +381,9 @@ def main():
         raise ValueError("work directory must be separate from the upstream recipe")
     verify_source_scripts(source)
     if args.verify_only:
-        print(json.dumps(verify_scores(work / "egs/mini_librispeech/s5"), indent=2))
+        evidence = verify_run(work / "egs/mini_librispeech/s5", work)
+        record(work / "verification.json", evidence)
+        print(json.dumps(evidence, indent=2))
         return
     work.mkdir(parents=True, exist_ok=True)
     if args.conda_repodata:
@@ -389,7 +419,7 @@ def main():
     status = run.returncode
     if run.returncode == 0:
         try:
-            summary.update(verify_scores(s5))
+            summary.update(verify_run(s5, work))
         except (OSError, ValueError) as exc:
             summary["validation_error"] = str(exc)
             status = 1
