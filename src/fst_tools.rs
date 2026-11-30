@@ -11,6 +11,16 @@ fn invalid(err: impl Display) -> PyErr {
     PyValueError::new_err(err.to_string())
 }
 
+// OpenFst's Plus(LogWeight, LogWeight) takes the difference in float,
+// evaluates LogPosExp and the subtraction in double, then rounds once.
+pub(crate) fn log_plus(a: f32, b: f32) -> f32 {
+    if a == f32::INFINITY || b == f32::INFINITY {
+        a.min(b)
+    } else {
+        (f64::from(a.min(b)) - (-f64::from((a - b).abs())).exp().ln_1p()) as f32
+    }
+}
+
 // OpenFst symbol tables can contain sparse keys and arbitrary byte strings.
 // Keep them verbatim; none of these operations changes the meaning of a label.
 pub(crate) const VECTOR_HEADER: &[u8] = b"\xd6\xfd\xb2\x7e\x06\0\0\0vector\x08\0\0\0standard";
@@ -236,14 +246,7 @@ fn check_stochastic<F: ExpandedFst<TropicalWeight>>(
         for tr in fst.get_trs(state).map_err(invalid)?.trs() {
             let other = *tr.weight.value();
             weight = if log {
-                // OpenFst uses a double-precision log1p in Plus(LogWeight, LogWeight).
-                if weight == f32::INFINITY || other == f32::INFINITY {
-                    weight.min(other)
-                } else {
-                    (f64::from(weight.min(other))
-                        - (-f64::from((weight - other).abs())).exp().ln_1p())
-                        as f32
-                }
+                log_plus(weight, other)
             } else {
                 weight.min(other)
             };

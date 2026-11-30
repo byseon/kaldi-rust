@@ -1,7 +1,7 @@
 //! Kaldi's weighted subsequential determinization with input-epsilon closure.
 //! See upstream fstext/determinize-star-inl.h (Apache-2.0).
 mod buckets;
-use crate::fst_tools::{load_vector, save_vector};
+use crate::fst_tools::{load_vector, log_plus, save_vector};
 use buckets::Buckets;
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes};
 use rustfst::prelude::*;
@@ -26,10 +26,10 @@ struct Options {
 
 impl Options {
     fn plus(self, a: f32, b: f32) -> f32 {
-        if !self.log || a == f32::INFINITY || b == f32::INFINITY {
-            a.min(b)
+        if self.log {
+            log_plus(a, b)
         } else {
-            (f64::from(a.min(b)) - (-f64::from((a - b).abs())).exp().ln_1p()) as f32
+            a.min(b)
         }
     }
 

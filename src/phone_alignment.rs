@@ -2,7 +2,7 @@ use crate::align_cli::Transition;
 use crate::gmm::BinaryModel;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) type Posterior = Vec<Vec<(i32, f32)>>;
 
@@ -123,6 +123,95 @@ impl TransitionModel {
         Ok(post)
     }
 
+    /// Align one compact-lattice path, preserving forced-out frames and the first
+    /// diagnostic so callers can apply Kaldi's output-error-lats policy.
+    fn align_words(
+        &self,
+        alignment: Vec<usize>,
+        words: Vec<i32>,
+        boundaries: HashMap<usize, String>,
+        silence_label: i32,
+        partial_word_label: i32,
+        reorder: bool,
+    ) -> PyResult<WordAlignment> {
+        let frames = alignment
+            .into_iter()
+            .map(|id| {
+                let t = self.transition(id)?;
+                let position = match boundaries.get(&t.phone).map(String::as_str) {
+                    Some("begin") => WordPosition::Begin,
+                    Some("end") => WordPosition::End,
+                    Some("internal") => WordPosition::Internal,
+                    Some("singleton") => WordPosition::Singleton,
+                    Some("nonword") => WordPosition::Nonword,
+                    _ => {
+                        return Err(PyValueError::new_err(format!(
+                            "missing or invalid word boundary for phone {}",
+                            t.phone
+                        )));
+                    }
+                };
+                Ok(WordFrame { t, position })
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let mut words = words.into_iter().peekable();
+        let mut pending = frames.as_slice();
+        let mut arcs = Vec::new();
+        let mut error = None;
+        while let Some(first) = pending.first() {
+            if let Some(length) = ready_word(pending, words.peek().is_some(), reorder, &mut error) {
+                let label = if first.position == WordPosition::Nonword {
+                    silence_label
+                } else {
+                    words.next().unwrap()
+                };
+                arcs.push((label, length));
+                pending = &pending[length..];
+                continue;
+            }
+
+            // At the final state Kaldi flushes the entire pending string on
+            // one arc, even when its phone or its word never finished.
+            let last = pending.last().unwrap();
+            let last_forward = if reorder {
+                pending
+                    .iter()
+                    .rev()
+                    .find(|f| !f.t.self_loop)
+                    .unwrap_or(first)
+            } else {
+                last
+            };
+            let label = if let Some(word) = words.next() {
+                let plausible = (first.position == WordPosition::Singleton
+                    && first.t.phone == last.t.phone)
+                    || (first.position == WordPosition::Begin
+                        && last.position == WordPosition::End);
+                if !plausible || !last_forward.t.final_transition {
+                    error.get_or_insert("invalid word at end of lattice");
+                }
+                word
+            } else if first.position == WordPosition::Nonword {
+                if first.t.phone != last.t.phone && error.is_none() {
+                    return Err(PyValueError::new_err("phone changed in final silence arc"));
+                }
+                if !last_forward.t.final_transition {
+                    error.get_or_insert("incomplete silence at end of lattice");
+                }
+                silence_label
+            } else {
+                error.get_or_insert("partial word at end of lattice");
+                partial_word_label
+            };
+            arcs.push((label, pending.len()));
+            break;
+        }
+        if words.next().is_some() {
+            error.get_or_insert("discarding word labels without alignments");
+        }
+        Ok((arcs, error))
+    }
+
     /// Segment a linear compact lattice into words using position-dependent phones.
     fn word_lengths(
         &self,
@@ -166,7 +255,7 @@ impl TransitionModel {
                 _ => {
                     return Err(PyValueError::new_err(format!(
                         "invalid word boundary for phone {p}"
-                    )))
+                    )));
                 }
             }
         }
@@ -219,4 +308,84 @@ impl TransitionModel {
         }
         Ok((segments, valid))
     }
+}
+
+type WordAlignment = (Vec<(i32, usize)>, Option<&'static str>);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WordPosition {
+    Nonword,
+    Begin,
+    Internal,
+    End,
+    Singleton,
+}
+
+struct WordFrame<'a> {
+    t: &'a Transition,
+    position: WordPosition,
+}
+
+// OutputArc can commit only after a transition from the next phone is
+// available. This lookahead keeps self-loops on the correct side of a word
+// boundary and leaves the final word to OutputArcForce, even if complete.
+fn after_phone(frames: &[WordFrame], final_index: usize, reorder: bool) -> Option<usize> {
+    let mut end = final_index + 1;
+    if reorder {
+        while end < frames.len() && frames[end].t.self_loop {
+            end += 1;
+        }
+    }
+    (end < frames.len()).then_some(end)
+}
+
+fn ready_word(
+    frames: &[WordFrame],
+    has_word: bool,
+    reorder: bool,
+    error: &mut Option<&'static str>,
+) -> Option<usize> {
+    let first = &frames[0];
+    if first.position == WordPosition::Nonword
+        || (has_word && first.position == WordPosition::Singleton)
+    {
+        let final_index = frames.iter().position(|f| {
+            if first.position == WordPosition::Nonword && f.t.phone != first.t.phone {
+                error.get_or_insert("silence phone changed before its final transition");
+            }
+            f.t.final_transition
+        })?;
+        let end = after_phone(frames, final_index, reorder)?;
+        if first.position == WordPosition::Singleton && frames[end - 1].t.phone != first.t.phone {
+            error.get_or_insert("singleton phone changed before its word boundary");
+        }
+        return Some(end);
+    }
+    if !has_word || first.position != WordPosition::Begin {
+        return None;
+    }
+    let final_index = frames.iter().position(|f| f.t.final_transition)?;
+    let mut index = after_phone(frames, final_index, reorder)?;
+    if frames[index - 1].t.phone != first.t.phone {
+        error.get_or_insert("initial phone changed before its boundary");
+    }
+    while index < frames.len() && frames[index].position != WordPosition::End {
+        if frames[index].position != WordPosition::Internal {
+            error.get_or_insert("unexpected phone inside word");
+        }
+        index += 1;
+    }
+    let ending = frames.get(index)?.t.phone;
+    let final_index = index
+        + frames[index..].iter().position(|f| {
+            if f.t.phone != ending {
+                error.get_or_insert("ending phone changed before its final transition");
+            }
+            f.t.final_transition
+        })?;
+    let end = after_phone(frames, final_index, reorder)?;
+    if frames[end - 1].t.phone != ending {
+        error.get_or_insert("ending phone changed during its final self-loops");
+    }
+    Some(end)
 }

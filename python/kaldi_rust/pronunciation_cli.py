@@ -27,12 +27,12 @@ def _weight(stream):
     return graph, acoustic, ids
 
 
-def decode_path(stream):
+def decode_path(stream, *, allow_empty=False):
     """Read a native vector compact lattice and visit its unique accepting path."""
     if _read_exact(stream, len(_TAG)) != _TAG:
         raise ValueError("expected a binary compactlattice44 vector FST")
     version, flags, _, start, size, _ = _HEADER.unpack(_read_exact(stream, _HEADER.size))
-    if version != 2 or flags != 0 or not 0 <= start < size:
+    if version != 2 or flags != 0 or size < 0 or not -1 <= start < size:
         raise ValueError("invalid compact lattice header")
     states = []
     for _ in range(size):
@@ -49,6 +49,10 @@ def decode_path(stream):
                 raise ValueError("invalid compact lattice arc")
             outgoing.append((word, weight, dest))
         states.append((final, outgoing))
+    if start == -1:
+        if allow_empty:
+            return None
+        raise ValueError("compact lattice has no start state")
     path = []
     graph = acoustic = 0.
     seen = set()
@@ -125,6 +129,9 @@ def lattice_align_words():
     p = argparse.ArgumentParser(prog="lattice-align-words", description="Align words on single-path compact lattices",
                                 allow_abbrev=False)
     p.add_argument("--silence-label", type=int, default=0)
+    p.add_argument("--partial-word-label", type=int, default=0)
+    p.add_argument("--output-error-lats", choices=("true", "false"), default="true")
+    p.add_argument("--reorder", choices=("true", "false"), default="true")
     p.add_argument("boundaries")
     p.add_argument("model")
     p.add_argument("lattices")
@@ -135,26 +142,36 @@ def lattice_align_words():
         phone, kind = line.split()
         bounds[int(phone)] = kind
     model = _native.TransitionModel(_read(args.model))
-    done = 0
+    done = errors = 0
     with _writer(args.output) as (write, text):
         if text:
             p.error("compact lattice output requires a binary table")
-        for key, (arcs, cost, final_ids) in _iter_table(args.lattices, decode_path):
+        for key, lattice in _iter_table(args.lattices, lambda stream: decode_path(stream, allow_empty=True)):
+            if lattice is None:
+                print(f"Empty aligned lattice for {key}, producing no output.", file=sys.stderr)
+                errors += 1
+                continue
+            arcs, cost, final_ids = lattice
             ids = [tid for _, part in arcs for tid in part] + final_ids
             words = [word for word, _ in arcs if word]
-            try:
-                lengths = model.word_lengths(ids, words, bounds, args.silence_label)
-            except ValueError as error:
-                print(f"{key}: {error}", file=sys.stderr)
-                continue
+            lengths, error = model.align_words(ids, words, bounds, args.silence_label,
+                                               args.partial_word_label, args.reorder == "true")
+            if error:
+                errors += 1
+                if args.output_error_lats == "false":
+                    print(f"Lattice for {key} did not align correctly, producing no output. {error}", file=sys.stderr)
+                    continue
+                print(f"Outputting partial lattice for {key}. {error}", file=sys.stderr)
+            else:
+                done += 1
             path = []
             start = 0
             for word, length in lengths:
                 path.append((word, ids[start:start+length]))
                 start += length
             write(key, encode_path(path, cost))
-            done += 1
-    return 0 if done else 1
+    print(f"Successfully aligned {done} lattices; {errors} had errors.", file=sys.stderr)
+    return 0 if done > errors else 1
 
 
 def nbest_to_prons():

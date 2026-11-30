@@ -1,11 +1,10 @@
 //! Standalone operations used to compile a decoding graph with mkgraph.sh.
+#[path = "fst_minimize.rs"]
+mod fst_minimize;
 use crate::fst_tools::{load_vector, save_vector, Symbols};
 use crate::train_graph_model::Tree;
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes};
-use rustfst::algorithms::{
-    compose::{compose_with_config, ComposeConfig, ComposeFilterEnum},
-    encode::{decode, encode, EncodeType},
-};
+use rustfst::algorithms::compose::{compose_with_config, ComposeConfig, ComposeFilterEnum};
 use rustfst::fst_properties::FstProperties;
 use rustfst::prelude::*;
 
@@ -77,13 +76,23 @@ pub(crate) fn fst_minimize_encoded<'py>(
     let bytes = py.detach(|| {
         let (mut fst, symbols) = load_vector(data)?;
         tr_map(&mut fst, &QuantizeMapper::new(delta)).map_err(invalid)?;
-        let encoding = encode(&mut fst, EncodeType::EncodeWeightsAndLabels).map_err(invalid)?;
+        let encoding = fst_minimize::encode(&mut fst)?;
+        // A dead cycle must not select the cyclic algorithm for a trimmed DAG.
+        connect(&mut fst).map_err(invalid)?;
         let deterministic = fst
             .compute_and_update_properties(FstProperties::I_DETERMINISTIC)
             .map_err(invalid)?
             .contains(FstProperties::I_DETERMINISTIC);
-        acceptor_minimize(&mut fst, deterministic).map_err(invalid)?;
-        decode(&mut fst, encoding).map_err(invalid)?;
+        let acyclic = fst
+            .compute_and_update_properties(FstProperties::ACYCLIC)
+            .map_err(invalid)?
+            .contains(FstProperties::ACYCLIC);
+        if acyclic && deterministic {
+            acceptor_minimize(&mut fst, true).map_err(invalid)?;
+        } else {
+            fst_minimize::cyclic_minimize(&mut fst)?;
+        }
+        fst_minimize::decode(&mut fst, &encoding)?;
         save_vector(&fst, symbols)
     })?;
     Ok(PyBytes::new(py, &bytes))

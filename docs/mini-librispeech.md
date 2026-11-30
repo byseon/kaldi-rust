@@ -1,6 +1,6 @@
 # mini-LibriSpeech CPU verification
 
-The upstream recipe trains a recognizer on `train-clean-5` and tests it on `dev-clean-2`. Training starts with the shortest 500 utterances for monophones and then uses the full training split for context-dependent models. Testing uses 1,089 utterances with 20,138 reference words. Additional fixed-model inference comparisons use the full English LibriSpeech test-clean and test-other splits. [Pinned recipe](https://github.com/kaldi-asr/kaldi/blob/e02e35f0254bb033fab73d1df99fc34123e31d56/egs/mini_librispeech/s5/run.sh) · [OpenSLR 31 audio](https://www.openslr.org/31/) · [OpenSLR 11 language resources](https://www.openslr.org/11/)
+The upstream recipe trains a recognizer on `train-clean-5` and tests it on `dev-clean-2`. Training starts with the shortest 500 utterances for monophones and then uses the full training split for context-dependent models. Testing uses 1,089 utterances with 20,138 reference words. Additional fixed-model inference comparisons use the full English LibriSpeech test-clean, test-other and dev-other splits. [Pinned recipe](https://github.com/kaldi-asr/kaldi/blob/e02e35f0254bb033fab73d1df99fc34123e31d56/egs/mini_librispeech/s5/run.sh) · [OpenSLR 31 audio](https://www.openslr.org/31/) · [OpenSLR 11 language resources](https://www.openslr.org/11/)
 
 ## Wheel-only execution
 
@@ -42,7 +42,7 @@ The in-process Rust API `kaldi_rust.build_hclg` takes the two binary FSTs, tree,
 | Monophone | 475,221,021 bytes | 10,081 / 20,138 (50.06%) | 10,081 / 20,138 (50.06%) | 1,089 / 1,089 |
 | Delta triphone | 486,108,617 bytes | 6,155 / 20,138 (30.56%) | 6,155 / 20,138 (30.56%) | 1,089 / 1,089 |
 
-All four runs used the same Rust decoder, features and fixed search settings (beam 10, acoustic scale 0.1). Each completed all 730,948 frames, with zero partial tracebacks. The final HCLG files have different hashes from the upstream files. In an exhaustive comparison of the preceding lexical-language graph (LG), all 1,876,241 reachable states, 4,849,156 arcs and 122,040 final states matched under renumbering, including every arc and final weight. The approximate-subset tie order during determinization mattered: an earlier build gave the same triphone WER but changed one utterance's transcription.
+All four runs used the same Rust decoder, features and fixed search settings (beam 10, acoustic scale 0.1). Each completed all 730,948 frames, with zero partial tracebacks. In those early builds the final HCLG hashes differed from the upstream files. In an exhaustive comparison of the preceding lexical-language graph (LG), all 1,876,241 reachable states, 4,849,156 arcs and 122,040 final states matched under renumbering, including every arc and final weight. The approximate-subset tie order during determinization mattered: an earlier build gave the same triphone WER but changed one utterance's transcription.
 
 ### What agreement with Kaldi establishes
 
@@ -54,9 +54,20 @@ For an unseen-audio graph comparison we froze the triphone model, both search gr
 
 ### Compare both recognizers from raw audio
 
-The independent comparison supplies the same waveform, acoustic model, word symbols and options to two processes. Each process computes MFCCs, compresses them, accumulates and applies CMVN, adds deltas and decodes with its own graph. Transcripts are scored by unfiltered word ID and acoustic alignment by transition ID at every frame. Each implementation also converts its own alignment to phone IDs and intervals. With `--word-boundary` it derives word timestamps from the recognized words, using its own linear lattice, word alignment and CTM commands. A nonzero exit status records any output mismatch.
+The independent comparison supplies the same waveform, acoustic model, word symbols and options to two processes. Each process computes MFCCs, compresses them, accumulates and applies CMVN, adds deltas and decodes with its own graph. The comparison checks every recognized word ID and the acoustic transition ID at every frame. Each implementation also converts its own alignment to phone IDs and intervals. With `--word-boundary` it derives word timestamps from the recognized words, using its own linear lattice, word alignment and CTM commands. A nonzero exit status records any output mismatch.
 
 On the initial 2,620-file test-clean run at `7741ce1`, independent C++ and Rust recognizers produced identical word sequences on 2,617 recordings and identical transition sequences on 2,591. The corrected Rust feature extractor implements Kaldi's split-radix FFT and float rounding. The GMM decoder computes natural-parameter scores with Kaldi's intermediate precision and visits tied tokens in the upstream HashList order. Across three native models and training/development features, 10,872,727 float32 likelihoods matched bit for bit. These changes were checked with generated inputs and development data.
+
+The final comparison used one fixed Rust-trained delta-triphone GMM, the small trigram and the Apple Silicon CPU build of each recognizer. The word sequences, frame-by-frame transition IDs and CTM records (word or phone ID, start and duration) matched for every recording. The five feature archives also matched byte for byte on each split.
+
+| LibriSpeech split | MFCC dither | Recordings | Word intervals | Phone intervals | Acoustic frames |
+| --- | --- | ---: | ---: | ---: | ---: |
+| test-clean | 0 | 2,620 | 52,906 | 202,101 | 1,940,626 |
+| test-other | 0 | 2,939 | 50,645 | 187,061 | 1,917,680 |
+| dev-other | CLI default | 2,864 | 49,325 | 183,894 | 1,838,524 |
+| **Total** | | **8,423** | **152,876** | **573,056** | **5,696,830** |
+
+The test-clean and test-other runs rechecked earlier discrepancies. We reserved dev-other until the wheel, acoustic model and both graphs were fixed. Its 33 speakers and 2,864 recordings had zero overlap with the training or previously evaluated splits. Both recognizers read the original waveforms in the same order and used the same chapter grouping for normalization. Neither received a transcript or candidates from the other recognizer. These measurements establish agreement with the pinned C++ build for this English GMM configuration. [LibriSpeech splits and checksums](https://www.openslr.org/12/) · [Waveform comparison](../tools/compare_waveform_decode.py)
 
 ```sh
 .venv/bin/python tools/check_unseen_audio.py test-other.tar.gz target/test-other-audio \
@@ -68,6 +79,8 @@ python3 tools/compare_waveform_decode.py \
   --native-graph "$NATIVE_HCLG" --rust-graph "$RUST_HCLG" \
   --word-boundary "$S5/data/lang_nosp/phones/word_boundary.int" --output target/test-other-parity
 ```
+
+For the final triphone graph, the Rust implementation distinguishes final weights from true epsilon transitions during encoding, preserves OpenFst's representative state during cyclic minimization, and sums log weights at the upstream intermediate precision. It keys each already-quantized weight by its exact value, including OpenFst's common identity for signed zero. A prior approximate lookup could merge distinct adjacent weights depending on the process's hash seed. A generated acceptor with 4,096 distinct weights tests this independently of any speech. The one-call `build_hclg` used for audio evaluation read only the two Rust-built FST inputs, the tree, the model and the phone disambiguation IDs. Four independent processes produced the same graph. Its 486,109,477 bytes exactly matched the separately built C++ graph (SHA-256 `17cd85d1254be0e3f48c48dfc8469ca63b5518547e640068096c42d60b8fd5a2`). [Graph regressions](../tests/test_graph_tools.py)
 
 The graph directories must each contain the same word symbol table in `words.txt`. The default check disables dithering. Add `--default-dither` to use each CLI's ordinary noise setting. For a single WAV, provide a one-line `wav.scp` and a one-line `spk2utt`. A reference transcript is unnecessary for recognition or for comparing the outputs. [Comparison script](../tools/compare_waveform_decode.py) · [LibriSpeech audio and checksums](https://www.openslr.org/12/)
 

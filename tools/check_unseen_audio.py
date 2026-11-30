@@ -17,6 +17,7 @@ from kaldi_rust.feature_cli import _Locations, iter_matrices
 from decode_mini_gmm import digest, keyed_file
 
 SPLITS = {
+    "dev-other": ("c8d0bcc9cca99d4f8b62fcc847357931", 2864),
     "test-clean": ("32fa31d27d2e1cad72775fee3f4849a9", 2620),
     "test-other": ("fb5a50374b501bb3bac4815ee91d3135", 2939),
 }
@@ -55,7 +56,8 @@ def prepare_data(archive, work, split, exclude_data):
     speakers = {key.split("-")[0] for key in wavs}
     excluded = {}
     for data in exclude_data:
-        prior = {key.removeprefix("lbi-") for key in keyed_file(data / "text")}
+        manifest = data / "wav.scp"
+        prior = {key.removeprefix("lbi-") for key in keyed_file(manifest if manifest.is_file() else data / "text")}
         if prior & wavs.keys() or {key.split("-")[0] for key in prior} & speakers:
             raise ValueError(f"recording or speaker overlap with {data}")
         excluded[str(data)] = len(prior)

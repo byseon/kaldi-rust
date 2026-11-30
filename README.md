@@ -23,9 +23,9 @@ The wheel has run the original mini-LibriSpeech recipe through monophone, delta-
 | Function | Implemented surface |
 | --- | --- |
 | Feature extraction and storage | MFCCs, compressed and uncompressed binary feature archives, SCP offsets, per-speaker CMVN, normalization and delta features. |
-| Language models and graphs | ARPA backoff grammars, constant ARPA compilation, lexicon disambiguation, transcript-to-HMM training graph compilation HCLG word-search graph construction and FST stochasticity checks. |
+| Language models and graphs | ARPA backoff grammars, constant ARPA compilation, lexicon disambiguation, transcript-to-HMM training graph compilation, HCLG word-search graph construction and FST stochasticity checks. |
 | Acoustic model training | Monophone initialization, phonetic clustering and decision trees, Gaussian mixture splitting, transition and acoustic re-estimation, context-dependent alignment conversion, spliced features, LDA, MLLT and fMLLR. |
-| Alignment and recognition | Transcript-constrained Viterbi alignment, word and phone CTM intervals, open-vocabulary GMM decoding on HCLG graphs, word lattices, language-model rescoring and word-error scoring. |
+| Alignment and recognition | Transcript-constrained Viterbi alignment, word and phone CTM intervals, GMM word recognition using the graph’s pronunciation lexicon and language model, word lattices, language-model rescoring and word-error scoring. |
 
 The Rust port still needs coverage for online recognition, neural-network training and many other Kaldi commands. The native CPU reference and wheel results are reported separately in the benchmark.
 
@@ -47,7 +47,7 @@ graph = build_hclg(
 Path("HCLG.fst").write_bytes(graph)
 ```
 
-On the 1,089 development utterances used to diagnose graph compatibility, the Rust-built graphs reproduced every transcription obtained with upstream-built graphs for both a Rust-trained monophone model (50.06% WER) and delta-triphone model (30.56% WER).
+With a fixed English triphone GMM, the Rust-built graph matched the 486,109,477-byte C++ graph byte for byte. Starting from the audio, both recognizers independently produced identical word sequences and word and phone timestamps for all 8,423 LibriSpeech recordings tested. Of these, the 2,864 dev-other recordings were held aside until the wheel and graphs were fixed. [Waveform comparison and full counts](docs/mini-librispeech.md#compare-both-recognizers-from-raw-audio)
 
 ## Compatibility milestones
 

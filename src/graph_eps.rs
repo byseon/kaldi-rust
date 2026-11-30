@@ -1,6 +1,6 @@
 //! Kaldi's local epsilon removal. Combining labels across adjacent arcs is
 //! possible when at least one label is epsilon on each side of the transducer.
-use crate::fst_tools::{load_vector, save_vector};
+use crate::fst_tools::{load_vector, log_plus, save_vector};
 use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes};
 use rustfst::prelude::*;
 
@@ -19,10 +19,11 @@ struct State {
 }
 
 fn plus(a: f32, b: f32, log: bool) -> f32 {
-    if !log || a == f32::INFINITY || b == f32::INFINITY {
-        return a.min(b);
+    if log {
+        log_plus(a, b)
+    } else {
+        a.min(b)
     }
-    a.min(b) - (-(a - b).abs()).exp().ln_1p()
 }
 
 fn join(a: &Arc, b: &Arc) -> Option<Arc> {
