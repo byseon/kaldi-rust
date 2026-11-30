@@ -1,0 +1,6 @@
+# Documentation
+
+- [Recipe catalog](recipes.md) lists corpus/version paths, upstream entry points and backend coverage.
+- [mini LibriSpeech](mini-librispeech.md) records commands, measured outputs and which implementation ran each stage.
+- [Licensing and distribution](licensing.md) covers the pinned Kaldi license, file-specific terms, package notices and dataset licenses.
+- [Basic Rust chain recipe](../egs/mini_librispeech/chain/README.md) explains input artifacts, the LF-MMI objective and both training entry points.

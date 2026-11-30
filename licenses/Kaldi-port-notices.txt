@@ -1,0 +1,264 @@
+Kaldi and OpenFst source attributions
+
+This project reimplements selected operations of Kaldi in Rust and Python.
+The following notices identify the corresponding upstream source files at
+https://github.com/kaldi-asr/kaldi/tree/e02e35f0254bb033fab73d1df99fc34123e31d56
+Applicable Kaldi material is distributed under the Apache License, Version 2.0.
+See Kaldi-COPYING.txt for the full terms and the conventions for contributor names.
+OpenFst-COPYING.txt identifies the OpenFst version used for graph compatibility.
+
+Features, tables and scoring
+----------------------------
+
+src/feat/feature-window.cc
+Copyright 2009-2011  Karel Vesely;  Petr Motlicek;  Microsoft Corporation
+2013-2016  Johns Hopkins University (author: Daniel Povey)
+2014  IMSL, PKU-HKUST (author: Wei Shi)
+
+src/feat/feature-mfcc.cc
+Copyright 2009-2011  Karel Vesely;  Petr Motlicek
+2016  Johns Hopkins University (author: Daniel Povey)
+
+src/feat/feature-functions.cc
+Copyright 2009-2011  Karel Vesely;  Petr Motlicek;  Microsoft Corporation
+2013  Johns Hopkins University (author: Daniel Povey)
+2014  IMSL, PKU-HKUST (author: Wei Shi)
+
+src/feat/mel-computations.cc
+Copyright 2009-2011  Phonexia s.r.o.;  Karel Vesely;  Microsoft Corporation
+
+src/matrix/srfft.cc
+Copyright 2009-2011  Microsoft Corporation;  Go Vivace Inc.
+
+src/matrix/matrix-functions.cc
+Copyright 2009-2011  Microsoft Corporation;  Go Vivace Inc.;  Jan Silovsky
+Yanmin Qian;  Saarland University;  Johns Hopkins University (Author: Daniel Povey)
+
+src/matrix/compressed-matrix.cc
+Copyright 2012    Johns Hopkins University (author: Daniel Povey)
+Frantisek Skala, Wei Shi
+2015    Tom Ko
+
+src/base/kaldi-math.cc
+Copyright 2009-2011  Microsoft Corporation;  Yanmin Qian;
+Saarland University;  Jan Silovsky
+
+src/transform/cmvn.cc
+Copyright 2009-2013 Microsoft Corporation
+Johns Hopkins University (author: Daniel Povey)
+
+src/util/edit-distance-inl.h
+Copyright 2009-2011  Microsoft Corporation;  Haihua Xu;  Yanmin Qian
+
+GMMs, phonetic trees and alignment
+----------------------------------
+
+src/gmm/diag-gmm.cc
+Copyright 2009-2011  Microsoft Corporation;
+Saarland University (Author: Arnab Ghoshal);
+Georg Stemmer;  Jan Silovsky
+2012       Arnab Ghoshal
+2013-2014  Johns Hopkins University (author: Daniel Povey)
+
+src/gmm/am-diag-gmm.cc
+Copyright 2012   Arnab Ghoshal  Johns Hopkins University (Author: Daniel Povey)  Karel Vesely
+Copyright 2009-2011  Saarland University;  Microsoft Corporation;
+Georg Stemmer
+
+src/gmm/mle-diag-gmm.cc
+Copyright 2009-2013  Saarland University;  Georg Stemmer;  Jan Silovsky;
+Microsoft Corporation; Yanmin Qian;
+Johns Hopkins University (author: Daniel Povey);
+Cisco Systems (author: Neha Agrawal)
+
+src/gmm/mle-am-diag-gmm.cc
+Copyright 2009-2011  Saarland University (Author: Arnab Ghoshal);
+Microsoft Corporation;  Georg Stemmer;  Yanmin Qian
+
+src/gmm/model-common.cc
+src/tree/build-tree.cc
+src/tree/build-tree-questions.cc
+src/tree/context-dep.cc
+Copyright 2009-2011  Microsoft Corporation
+
+src/hmm/transition-model.cc
+Copyright 2009-2012  Microsoft Corporation  Johns Hopkins University (Author: Daniel Povey)
+Johns Hopkins University (author: Guoguo Chen)
+
+src/hmm/hmm-utils.cc
+Copyright 2009-2011  Microsoft Corporation
+2018  Johns Hopkins University (author: Daniel Povey)
+
+src/hmm/posterior.cc
+Copyright 2009-2011  Microsoft Corporation
+2013-2014  Johns Hopkins University (author: Daniel Povey)
+2014  Guoguo Chen
+2014  Guoguo Chen
+
+src/hmm/hmm-topology.cc
+Copyright 2009-2011  Microsoft Corporation
+2014  Johns Hopkins University (author: Daniel Povey)
+
+src/hmm/tree-accu.cc
+Copyright 2009-2011 Microsoft Corporation
+2013 Johns Hopkins University (author: Daniel Povey)
+
+src/tree/cluster-utils.cc
+Copyright 2012   Arnab Ghoshal
+Copyright 2009-2011  Microsoft Corporation;  Saarland University
+
+src/tree/event-map.cc
+Copyright 2009-2011  Microsoft Corporation
+2013  Johns Hopkins University (author: Daniel Povey)
+
+src/tree/build-tree-utils.cc
+Copyright 2009-2011  Microsoft Corporation;  Haihua Xu
+
+src/transform/lda-estimate.cc
+Copyright 2009-2011  Jan Silovsky
+2013  Johns Hopkins University
+
+src/transform/mllt.cc
+Copyright 2009-2011 Microsoft Corporation
+
+src/transform/fmllr-diag-gmm.cc
+Copyright 2009-2011  Microsoft Corporation;  Saarland University;
+Georg Stemmer
+2013  Johns Hopkins University (author: Daniel Povey)
+
+Language models, graph compilation, decoding and lattices
+---------------------------------------------------------
+
+src/lm/arpa-file-parser.cc
+Copyright 2014  Guoguo Chen
+Copyright 2016  Smart Action Company LLC (kkm)
+
+src/lm/arpa-lm-compiler.cc
+Copyright 2009-2011 Gilles Boulianne
+Copyright 2016 Smart Action LLC (kkm)
+Copyright 2017 Xiaohui Zhang
+
+src/lm/const-arpa-lm.cc
+Copyright 2014  Guoguo Chen
+
+src/fstext/determinize-star-inl.h
+Copyright 2009-2011  Microsoft Corporation;  Jan Silovsky
+2015 Hainan Xu
+
+src/fstext/remove-eps-local-inl.h
+Copyright 2009-2011  Microsoft Corporation
+2014  Johns Hopkins University (author: Daniel Povey
+
+src/fstext/push-special.cc
+Copyright 2012      Johns Hopkins University (author: Daniel Povey)
+2012      Ehsan Variani, Pegah Ghahrmani
+
+src/fstext/context-fst.cc
+Copyright      2018  Johns Hopkins University (author: Daniel Povey)
+
+src/fstext/fstext-utils-inl.h
+Copyright 2009-2012  Microsoft Corporation  Johns Hopkins University (Author: Daniel Povey)
+2014  Telepoint Global Hosting Service, LLC. (Author: David Snyder)
+
+src/decoder/training-graph-compiler.cc
+Copyright 2009-2011  Microsoft Corporation
+2018  Johns Hopkins University (author: Daniel Povey)
+2021  Xiaomi Corporation (Author: Junbo Zhang)
+
+src/decoder/faster-decoder.cc
+Copyright 2009-2011 Microsoft Corporation
+2012-2013 Johns Hopkins University (author: Daniel Povey)
+
+src/decoder/lattice-faster-decoder.cc
+Copyright 2009-2012  Microsoft Corporation  Mirko Hannemann
+2013-2018  Johns Hopkins University (Author: Daniel Povey)
+2014  Guoguo Chen
+2018  Zhehuai Chen
+
+src/util/hash-list-inl.h
+Copyright 2009-2011   Microsoft Corporation
+2013   Johns Hopkins University (author: Daniel Povey)
+
+src/lat/kaldi-lattice.cc
+Copyright 2009-2011     Microsoft Corporation
+2013     Johns Hopkins University (author: Daniel Povey)
+
+src/lat/determinize-lattice-pruned.cc
+Copyright 2009-2012  Microsoft Corporation
+2012-2013  Johns Hopkins University (Author: Daniel Povey)
+2014  Guoguo Chen
+
+src/lat/lattice-functions.cc
+src/lat/lattice-functions-transition-model.cc
+Copyright 2009-2011  Saarland University (Author: Arnab Ghoshal)
+2012-2013  Johns Hopkins University (Author: Daniel Povey);  Chao Weng;
+Bagher BabaAli
+2013  Cisco Systems (author: Neha Agrawal) [code modified
+from original code in ../gmmbin/gmm-rescore-lattice.cc]
+2014  Guoguo Chen
+
+src/lat/phone-align-lattice.cc
+Copyright 2012-2013  Microsoft Corporation
+Johns Hopkins University (Author: Daniel Povey)
+
+src/lat/word-align-lattice.cc
+Copyright 2011-2012  Microsoft Corporation  Johns Hopkins University (Author: Daniel Povey)
+
+Pronunciation graphs and CPU recipe adaptations
+-----------------------------------------------
+
+egs/wsj/s5/utils/lang/make_lexicon_fst.py
+Copyright   2018  Johns Hopkins University (author: Daniel Povey)
+
+egs/wsj/s5/utils/lang/make_lexicon_fst_silprob.py
+Copyright   2018  Johns Hopkins University (author: Daniel Povey)
+2018  Jiedan Zhu
+
+egs/mini_librispeech/s5/local/chain2/run_tdnn.sh
+Copyright 2019 Srikanth Madikeri (Idiap Research Institute)
+
+egs/wsj/s5/steps/chain2/train.sh
+Copyright   2019  Johns Hopkins University (Author: Daniel Povey).  Apache 2.0.
+Copyright   2019  Idiap Research Institute (Author: Srikanth Madikeri).  Apache 2.0.
+
+egs/wsj/s5/steps/lmrescore_const_arpa.sh
+Copyright 2014  Guoguo Chen
+
+
+Chain training, supervision, examples and recipe resources
+--------------------------------------------------------
+
+egs/mini_librispeech/s5/local/download_lm.sh
+Copyright 2014  Vassil Panayotov
+2017  Daniel Povey
+
+src/chain/chain-den-graph.cc
+Copyright      2015-2018   Johns Hopkins University (author: Daniel Povey)
+
+src/chain/chain-denominator.cc
+Copyright      2015   Johns Hopkins University (author: Daniel Povey)
+
+src/chain/chain-supervision.cc
+Copyright      2015   Johns Hopkins University (author: Daniel Povey)
+
+src/chain/language-model.cc
+Copyright      2015   Johns Hopkins University (author: Daniel Povey)
+
+src/nnet3/nnet-common.cc
+Copyright      2015    Johns Hopkins University (author: Daniel Povey)
+2016  Xiaohui Zhang
+
+src/nnet3/nnet-chain-example.cc
+Copyright      2015    Johns Hopkins University (author: Daniel Povey)
+
+src/bin/align-text.cc
+Copyright 2014  Guoguo Chen
+
+src/bin/compute-wer-bootci.cc
+Copyright 2009-2011  Microsoft Corporation
+2014  Johns Hopkins University (authors: Jan Trmal, Daniel Povey)
+2015  Brno Universiry of technology (author: Karel Vesely)
+2016  Nicolas Serrano
+
+egs/wsj/s5/utils/best_wer.sh
+Copyright 2010-2011 Microsoft Corporation

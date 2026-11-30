@@ -7,7 +7,8 @@ name = "kaldi-rust"
 dynamic = ["version"]
 description = "Rust implementations of Kaldi speech recognition training, decoding and alignment tools"
 readme = "README.md"
-license-files = ["licenses/*.txt"]
+license = "Apache-2.0"
+license-files = ["LICENSE", "licenses/*.txt", "licenses/Rust-Std-COPYRIGHT.html"]
 requires-python = ">=3.10"
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -16,6 +17,14 @@ classifiers = [
 ]
 
 [project.scripts]
+align-text = "kaldi_rust.wer_details_cli:align_text"
+compute-wer-bootci = "kaldi_rust.wer_details_cli:compute_wer_bootci"
+chain-est-phone-lm = "kaldi_rust.chain_graph_cli:estimate_phone_lm"
+chain-make-den-fst = "kaldi_rust.chain_graph_cli:make_denominator"
+nnet3-chain-train = "kaldi_rust.chain_train_cli:train_main"
+nnet3-chain-train2 = "kaldi_rust.chain_train_cli:train2_main"
+kaldi-rust-train-chain-egs = "kaldi_rust.chain_egs_training:main"
+kaldi-rust-train-chain = "kaldi_rust.chain_training:main"
 nbest-to-ctm = "kaldi_rust.pronunciation_cli:nbest_to_ctm"
 fstinfo = "kaldi_rust.fst_validation_cli:fstinfo"
 fstcompose = "kaldi_rust.fst_validation_cli:fstcompose"

@@ -115,7 +115,7 @@ Use the source tree at `e02e35f0254bb033fab73d1df99fc34123e31d56`. The runner ch
 ```sh
 uv build --wheel
 uv venv
-uv pip install dist/kaldi_rust-0.1.0a3-*.whl
+uv pip install dist/kaldi_rust-0.1.0a4-*.whl
 .venv/bin/python tools/run_mini_librispeech.py --backend rust \
   --kaldi-root "$UPSTREAM" --bin-dir .venv/bin --data "$CORPUS" \
   --work-dir target/mini-rust --stop-stage 8 --max-jobs 2
@@ -164,6 +164,37 @@ The upstream stage-9 wrapper checks `cuda-compiled` before it prepares features.
   --runtime-bin "$NATIVE_BIN" --jobs 2
 ```
 
-The native CPU run completed training, model combination, decoding and rescoring. The recipe's four-epoch setting produced six iterations with 2, 3, 3, 4, 4 and 5 training jobs, or 3.5 passes over its expanded archives. All 21 jobs used CPU and processed 20,145,088 objective frames in total. The final 38,306,520-byte model scored all 1,089 development utterances, with 3,539 errors (17.57%) under tgsmall and 2,525 errors (12.54%) under tglarge. The Rust port still needs its own nnet3/chain trainer.
+The native CPU run completed training, model combination, decoding and rescoring. The recipe's four-epoch setting produced six iterations with 2, 3, 3, 4, 4 and 5 training jobs, or 3.5 passes over its expanded archives. All 21 jobs used CPU and processed 20,145,088 objective frames in total. The final 38,306,520-byte model scored all 1,089 development utterances, with 3,539 errors (17.57%) under tgsmall and 2,525 errors (12.54%) under tglarge. The original stage-9 network and its complete training schedule still need a Rust reproduction. The basic Rust TDNN experiment below uses a single spliced hidden layer.
 
 In a separate model-interchange test, the native decoder loaded a monophone model after one Rust acoustic EM update and decoded the entire held-out set. At a fixed acoustic scale of 0.1, native and Rust strict scorers both measured **49.78% WER**, or 10,024 errors over 20,138 reference words (356 insertions, 2,710 deletions, 6,958 substitutions). This experiment uses a monophone acoustic model and a single operating point. The SAT scores come from the recipe's own tuning grid.
+
+
+## Rust chain TDNN training
+
+The [basic recipe](../egs/mini_librispeech/chain/README.md) runs on CPU using the installed Rust wheel. It estimates a phone bigram, builds the denominator FST, normalizes a forced pdf sequence against that graph and trains a three-frame affine/ReLU/affine network. The fitted network can be reloaded for inference or another update. On eight aligned recordings, both implementations built the same phone LM arcs and the same 330-state, 1,131-arc denominator, including all final weights. Four OpenFst header bytes differed in each file.
+
+A new run of the top-level shell driver started from the cached OpenSLR audio and language resources. All original stages 0–3 completed with wheel-provided Kaldi and OpenFst commands. The default TDNN recipe trained on 500 utterances for two epochs, 414,791 frames per epoch. The frame-averaged LF-MMI on this fixed training set increased from −1.402817 to −0.588534 after loading the saved network. This measures the training objective.
+
+A second experiment trained for one epoch on all 1,519 recordings in `train_clean_5` using the Rust monophone alignments. It processed 1,909,193 frames. The training objective increased from −1.400343 before optimization to −0.553734 after reloading `final.raw`. This five-hour experiment used an earlier development build of 0.1.0a4 during implementation. The final wheel was retested on the default 500-recording recipe and against the native trainer.
+
+For an independent check with multi-path numerator supervision, we used the original Kaldi example generator on eight real mini LibriSpeech recordings. It produced 272 chunks with 8,704 supervised frames. The wheel reads the context and output frame indexes and accumulates the LF-MMI and derivative for each example. The derivative comparison used the same initial model, examples, denominator graph and a leaky-HMM coefficient of 0.1 in both trainers.
+
+| Independent calculation | Observation |
+| --- | --- |
+| Average LF-MMI on the fixed input model | Rust −0.534406 rounded, native −0.534406 as printed, over 8,704 frames |
+| Single SGD update | Maximum absolute difference below 0.0000002 over all 10,815 weights and biases in the two updated networks |
+| Acoustic scores from a Rust-exported network | Native `nnet3-compute` evaluated 159,639 scores on 1,257 real frames. Maximum absolute difference from Rust was 0.0000161. |
+
+The wheel also ran both original trainer command lines, `nnet3-chain-train` and `nnet3-chain-train2`, on the reference binary input model and its 34 merged minibatches. Rust and native each printed −1.74645 over 8,704 supervised frames. The final models differ numerically after 34 updates. Comparing every weight and bias after loading both binary outputs through native `nnet3-copy` gave a maximum absolute difference of 0.000857 and an RMS difference of 0.0000281. These commands currently accept the supported single-input spliced affine/ReLU/affine topology.
+
+With the original four-gram phone LM options and the same `den.fst`, the Rust normalization FST matched all 6,927 native text rows, including weights. In the full graph-building comparison, equivalent states can have different numeric IDs. An independent score check at four sequence lengths found a maximum denominator log-mass difference of 0.00000000000003 for the tested inputs.
+
+The single-example step matched the effective learning rate by converting from Kaldi's sum derivative to the basic API's per-frame mean. These comparisons concern the acoustic network and the training criterion. Decoding WER for the original native stage-9 model is reported separately above.
+
+
+To reproduce the native numerical comparison, prepare the eight-utterance fixture with `tools/check_cpu_chain.py` as described above. Use the installed wheel environment for both comparisons.
+
+```sh
+python tools/compare_chain_tdnn.py target/chain-check --native-bin "$NATIVE_BIN"
+python tools/compare_chain_train_cli.py target/chain-check --native-bin "$NATIVE_BIN"
+```

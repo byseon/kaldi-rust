@@ -2,6 +2,9 @@
 //! into the first member of each Hopcroft partition. The libc++ predecessor
 //! queue order and front-inserted lists preserve that representative and its
 //! resulting state number when equivalent suffixes have identical costs.
+//!
+//! Adapted in Rust from OpenFst's encode and minimize algorithms.
+//! Copyright 2005-2024 Google LLC. See licenses/OpenFst-COPYING.txt (Apache-2.0).
 use pyo3::{exceptions::PyValueError, PyResult};
 use rustfst::prelude::*;
 use std::collections::HashMap;

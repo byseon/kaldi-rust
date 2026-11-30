@@ -174,6 +174,38 @@ def verify_outputs(recipe, stop):
     return evidence
 
 
+def prepare_downloaders(local):
+    # Measure the target of a cache symlink. A cached archive can be on another volume.
+    lm_size = """set -o pipefail; du -b $f 2>/dev/null | awk '{print $1}' || stat '-f %z' $f"""
+    audio_size = """/bin/ls -l $data/$part.tar.gz | awk '{print $5}'"""
+    changes = {
+        "download_lm.sh": [(lm_size, 'wc -c < "$f"', 2)],
+        "download_and_untar.sh": [(audio_size, 'wc -c < "$data/$part.tar.gz"', 1)],
+    }
+    if not shutil.which("wget") and shutil.which("curl"):
+        changes["download_lm.sh"].append((
+            "wget --no-check-certificate -O $dst_dir/$fname $base_url/$fname",
+            'curl --fail --location --output "$dst_dir/$fname" "$base_url/$fname"', 1))
+        changes["download_and_untar.sh"].extend([
+            ("which wget", "command -v curl", 1), ("wget is not installed", "curl is not installed", 1),
+            ("wget --no-check-certificate $full_url", 'curl --fail --location --output "$part.tar.gz" "$full_url"', 1),
+        ])
+    for name, replacements in changes.items():
+        path = local / name
+        source = path.read_text()
+        for old, new, expected in replacements:
+            if source.count(old) != expected:
+                raise ValueError(f"unexpected pinned download helper {name}")
+            source = source.replace(old, new)
+        # The pinned helper may itself be a symlink. Replace its directory entry
+        # in this private recipe and leave the original checkout intact.
+        temporary = path.with_suffix(".local")
+        temporary.write_text(source.replace("#!/usr/bin/env bash",
+            "#!/usr/bin/env bash\n# Modified by kaldi-rust for archive size checks and available download utilities.", 1))
+        temporary.chmod(0o755)
+        temporary.replace(path)
+
+
 def run(args):
     source = args.kaldi_root.resolve()
     original = source / "egs/mini_librispeech/s5"
@@ -206,6 +238,7 @@ def run(args):
                 (work / "egs" / sibling.name).symlink_to(sibling)
         shutil.copytree(original / "conf", recipe / "conf")
         shutil.copytree(original / "local", recipe / "local", symlinks=True)
+        prepare_downloaders(recipe / "local")
         for name in ("steps", "utils"):
             (recipe / name).symlink_to((original / name).resolve())
         (work / "tools").symlink_to(source / "tools")
@@ -282,10 +315,11 @@ def run(args):
         if script.count(test) != 1:
             raise ValueError(f"unrecognized upstream stage {stage}")
         script = script.replace(test, f"if [ $stage -le {stage} ] && [ {stage} -le {args.stop_stage} ]; then")
-    if resume and (recipe / "run.sh").read_text() != script:
+    marked = script.replace("#!/usr/bin/env bash", "#!/usr/bin/env bash\n# Modified by kaldi-rust to select recipe stages.", 1)
+    if resume and (recipe / "run.sh").read_text() not in (script, marked):
         raise ValueError("prepared run.sh differs from the requested pinned recipe and stop stage")
     if not resume:
-        (recipe / "run.sh").write_text(script)
+        (recipe / "run.sh").write_text(marked)
     summary = {"revision": REVISION, "backend": args.backend, "features_only": args.features_only,
                "last_requested_stage": args.stop_stage, "start_stage": args.resume_stage or 0,
                "data_root": str(args.data.resolve()), "log_file": str((attempt/"run.log").relative_to(work)),

@@ -94,12 +94,22 @@ class MfccTest(unittest.TestCase):
             self.assertEqual(_mfcc(args), 0)
             self.assertEqual(ark.read_bytes(), first_run)
 
+    def test_yesno_8khz_against_native_reference(self):
+        rng = random.Random(314159)
+        pcm = [rng.randrange(-10000, 10001) for _ in range(360)]
+        features = kaldi_rust.compute_mfcc(pcm, 8000, dither=0)
+        self.assertEqual([len(row) for row in features], [13, 13, 13])
+        expected = [107.2387, -28.53358, -7.257073, -6.174859, -1.482864, -8.068107,
+                    -6.090635, -0.7602243, -6.05721, 1.95049, 4.593863, 3.104508, -8.97333]
+        for actual, reference in zip(features[0], expected):
+            self.assertAlmostEqual(actual, reference, delta=0.001)
+
     def test_snips_partial_frames(self):
         for samples, frames in [(0, 0), (399, 0), (400, 1), (559, 1), (560, 2)]:
             self.assertEqual(len(kaldi_rust.compute_mfcc([0] * samples)), frames)
 
     def test_rejects_bad_audio_or_configuration(self):
-        for pcm, rate, dither in [([], 8000, 1), ([], 16000, -1), ([], 16000, math.nan),
+        for pcm, rate, dither in [([], 44100, 1), ([], 16000, -1), ([], 16000, math.nan),
                                   ([math.nan], 16000, 0), ([math.inf], 16000, 0)]:
             with self.subTest(pcm=pcm, rate=rate, dither=dither), self.assertRaises(ValueError):
                 kaldi_rust.compute_mfcc(pcm, rate, dither=dither)

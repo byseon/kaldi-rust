@@ -1,5 +1,8 @@
 mod align_cli;
 mod arpa;
+mod chain_graph;
+mod chain_objective;
+mod chain_phone_lm;
 mod const_arpa;
 mod const_arpa_scoring;
 mod decoder;
@@ -32,6 +35,7 @@ mod matrix;
 mod mllt;
 mod mono;
 mod phone_alignment;
+mod tdnn;
 mod train_graph;
 mod train_graph_model;
 mod training;
@@ -81,6 +85,17 @@ fn write_matrix(
 
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(chain_phone_lm::chain_phone_lm, module)?)?;
+    module.add_function(wrap_pyfunction!(chain_graph::build_chain_den_fst, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        chain_graph::chain_denominator_parts,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        chain_graph::chain_normalization_fst,
+        module
+    )?)?;
+    tdnn::register(module)?;
     gmm::register(module)?;
     module.add_class::<gpost::GpostComputer>()?;
     lda::register(module)?;
@@ -128,6 +143,8 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(transforms::apply_cmvn, module)?)?;
     viterbi::register(module)?;
     module.add_function(wrap_pyfunction!(wer::word_errors, module)?)?;
+    module.add_function(wrap_pyfunction!(wer::_align_words, module)?)?;
+    module.add_function(wrap_pyfunction!(wer::_bootstrap_wer, module)?)?;
     module.add_function(wrap_pyfunction!(read_matrix, module)?)?;
     module.add_function(wrap_pyfunction!(write_matrix, module)?)?;
     Ok(())

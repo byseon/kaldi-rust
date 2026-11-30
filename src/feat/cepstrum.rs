@@ -1,5 +1,10 @@
 //! The triangular mel bank and the single-precision matrix products in
 //! Kaldi's feat/mel-computations.cc and matrix/matrix-functions.cc.
+//!
+//! Rust adaptation of those Apache-2.0 feature and matrix routines.
+//! Copyright 2009-2011 Phonexia s.r.o., Karel Vesely, Microsoft Corporation, Go Vivace Inc.,
+//! Jan Silovsky, Yanmin Qian, Saarland University, and Johns Hopkins University (author: Daniel Povey).
+//! See licenses/Kaldi-COPYING.txt.
 use std::f64::consts::PI;
 
 pub(super) struct MelBank {
@@ -7,14 +12,19 @@ pub(super) struct MelBank {
 }
 
 impl MelBank {
-    pub(super) fn new(count: usize, fft_size: usize, high_frequency: f32) -> Self {
+    pub(super) fn new(
+        count: usize,
+        fft_size: usize,
+        sample_rate: f32,
+        high_frequency: f32,
+    ) -> Self {
         let mel = kaldi_fbank::mel_scale;
         let low = mel(20.);
         let step = (mel(high_frequency) - low) / (count + 1) as f32;
         let edges: Vec<_> = (0..count + 2)
             .map(|i| (i as f32).mul_add(step, low))
             .collect();
-        let width = 16000. / fft_size as f32;
+        let width = sample_rate / fft_size as f32;
         let freq: Vec<_> = (0..fft_size / 2).map(|i| mel(i as f32 * width)).collect();
         let bands = edges
             .windows(3)

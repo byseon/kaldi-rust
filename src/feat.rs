@@ -28,14 +28,28 @@ struct _MfccExtractor {
 #[pymethods]
 impl _MfccExtractor {
     #[new]
-    #[pyo3(signature = (use_energy=false, dither=1.0, high_resolution=false, seed=0))]
-    fn new(use_energy: bool, dither: f32, high_resolution: bool, seed: u32) -> PyResult<Self> {
+    #[pyo3(signature = (use_energy=false, dither=1.0, high_resolution=false, seed=0, sample_rate=16000))]
+    fn new(
+        use_energy: bool,
+        dither: f32,
+        high_resolution: bool,
+        seed: u32,
+        sample_rate: u32,
+    ) -> PyResult<Self> {
         if !dither.is_finite() || dither < 0.0 {
             return Err(PyValueError::new_err(
                 "dither must be finite and nonnegative",
             ));
         }
-        let opts = FrameExtractionOptions::default();
+        if !matches!(sample_rate, 8000 | 16000) || (high_resolution && sample_rate != 16000) {
+            return Err(PyValueError::new_err(
+                "expected 8000 or 16000 Hz mono audio (16000 for high resolution)",
+            ));
+        }
+        let opts = FrameExtractionOptions {
+            samp_freq: sample_rate as f32,
+            ..Default::default()
+        };
         let frame_len = opts.window_size() as usize;
         let frame_shift = opts.window_shift() as usize;
         let fft_size = opts.padded_window_size() as usize;
@@ -44,10 +58,10 @@ impl _MfccExtractor {
         let (num_bins, num_ceps, high_hz) = if high_resolution {
             (40, 40, 7600.)
         } else {
-            (23, 13, 8000.)
+            (23, 13, opts.samp_freq / 2.)
         };
         let fft = fft::RealFft::new(fft_size);
-        let filters = cepstrum::MelBank::new(num_bins, fft_size, high_hz);
+        let filters = cepstrum::MelBank::new(num_bins, fft_size, opts.samp_freq, high_hz);
         let log_mel = vec![0.; num_bins];
         let dct: Vec<_> = (0..num_ceps)
             .map(|c| cepstrum::dct_row(c, num_bins))
@@ -128,7 +142,7 @@ impl _MfccExtractor {
     }
 }
 
-/// Compute MFCCs for 16 kHz mono audio with the mini LibriSpeech s5 settings.
+/// Compute MFCCs for 8 kHz YesNo or 16 kHz mini LibriSpeech mono audio.
 ///
 /// Pass samples in signed 16-bit PCM amplitude units. Multiply normalized
 /// floating-point audio by 32768 first. Each complete 25 ms frame produces 13
@@ -147,10 +161,8 @@ fn compute_mfcc(
     high_resolution: bool,
     seed: u32,
 ) -> PyResult<Vec<Vec<f32>>> {
-    if sample_rate != 16000 {
-        return Err(PyValueError::new_err("expected 16000 Hz mono audio"));
-    }
-    _MfccExtractor::new(use_energy, dither, high_resolution, seed)?.compute(py, samples)
+    _MfccExtractor::new(use_energy, dither, high_resolution, seed, sample_rate)?
+        .compute(py, samples)
 }
 
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {

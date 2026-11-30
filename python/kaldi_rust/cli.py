@@ -128,11 +128,12 @@ def _mfcc(argv):
     args = parser.parse_args(_config_args(argv))
     preset = (args.num_mel_bins, args.num_ceps, args.low_freq, args.high_freq)
     hires = preset == (40, 40, 20, -400)
-    if args.sample_frequency != 16000 or (not hires and preset != (23, 13, 20, 0)):
-        raise ValueError("supported configurations are the 16 kHz mini LibriSpeech MFCC presets")
+    standard = preset == (23, 13, 20, 0) and args.sample_frequency in (8000, 16000)
+    if not (standard or (hires and args.sample_frequency == 16000)):
+        raise ValueError("supported configurations are the 8 kHz YesNo and 16 kHz mini LibriSpeech MFCC presets")
     if not math.isfinite(args.dither) or args.dither < 0:
         raise ValueError("dither must be finite and nonnegative")
-    extractor = _native._MfccExtractor(args.use_energy == "true", args.dither, hires)
+    extractor = _native._MfccExtractor(args.use_energy == "true", args.dither, hires, sample_rate=int(args.sample_frequency))
     scp, flags = _specifier(args.wav_scp, "scp", {"p", "s", "cs"})
     dest, _ = _specifier(args.features_ark, "ark", set())
     done = 0
@@ -148,8 +149,8 @@ def _mfcc(argv):
         for key, filename in _records(listing):
             try:
                 with _input(filename) as stream, wave.open(stream, "rb") as wav:
-                    if wav.getsampwidth() != 2 or wav.getnchannels() != 1 or wav.getframerate() != 16000:
-                        raise ValueError("expected 16 kHz mono PCM16 WAV")
+                    if wav.getsampwidth() != 2 or wav.getnchannels() != 1 or wav.getframerate() != args.sample_frequency:
+                        raise ValueError(f"expected {args.sample_frequency:g} Hz mono PCM16 WAV")
                     samples = array.array("h", wav.readframes(wav.getnframes()))
                     if sys.byteorder != "little":
                         samples.byteswap()
@@ -166,7 +167,7 @@ def _mfcc(argv):
                 values.byteswap()
             ark.write(values.tobytes())
             if durations is not None:
-                print(key, format(len(samples) / 16000, ".6g"), file=durations)
+                print(key, format(len(samples) / args.sample_frequency, ".6g"), file=durations)
             done += 1
     print(f"Computed features for {done} utterances.", file=sys.stderr)
     return 0 if done else 1

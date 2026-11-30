@@ -47,19 +47,23 @@ def _iter_table(spec, read_object):
             return
         if kind != "ark":
             raise ValueError("expected an ark or scp table")
-        while True:
+        yield from _archive_vectors(stream, read_object)
+
+
+def _archive_vectors(stream, read_object=_vector):
+    while True:
+        char = stream.read(1)
+        while char and char.isspace():
             char = stream.read(1)
-            while char and char.isspace():
-                char = stream.read(1)
-            if not char:
-                return
-            key = bytearray()
-            while char and not char.isspace():
-                key.extend(char)
-                char = stream.read(1)
-            if not char:
-                raise ValueError("truncated archive key")
-            yield key.decode(), [] if char == b"\n" else read_object(stream)
+        if not char:
+            return
+        key = bytearray()
+        while char and not char.isspace():
+            key.extend(char)
+            char = stream.read(1)
+        if not char:
+            raise ValueError("truncated archive key")
+        yield key.decode(), [] if char == b"\n" else read_object(stream)
 
 
 def iter_alignments(spec):

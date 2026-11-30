@@ -1,5 +1,9 @@
 //! Kaldi's weighted subsequential determinization with input-epsilon closure.
 //! See upstream fstext/determinize-star-inl.h (Apache-2.0).
+//!
+//! Rust adaptation of the Kaldi C++ implementation.
+//! Copyright 2009-2011 Microsoft Corporation, Jan Silovsky. Copyright 2015 Hainan Xu.
+//! The upstream notices and Apache License 2.0 are in licenses/Kaldi-COPYING.txt.
 mod buckets;
 use crate::fst_tools::{load_vector, log_plus, save_vector};
 use buckets::Buckets;

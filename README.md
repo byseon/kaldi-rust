@@ -1,6 +1,8 @@
 # kaldi-rust
 
-A Rust port of the [Kaldi speech recognition toolkit](https://github.com/kaldi-asr/kaldi) for developers and linguists who want to install it with uv or pip. The project targets compatibility with Kaldi training, inference, existing models, and command-line recipes. The repository includes the [upstream notices](licenses/Kaldi-COPYING.txt) for algorithms and formats ported from Kaldi.
+kaldi-rust brings Kaldi speech recognition, training and alignment tools to Python through a compiled Rust wheel. It is intended for people who want to run speech recipes with uv or pip. On CPU, the port trains GMM acoustic models, builds word-search graphs, recognizes speech and produces word and phone intervals. It also provides a basic chain TDNN trainer using lattice-free maximum mutual information (LF-MMI).
+
+Start with the [runnable mini LibriSpeech recipe](egs/mini_librispeech/README.md). The [recipe catalog](docs/recipes.md) describes coverage across the pinned Kaldi tree. The [license guide](docs/licensing.md) explains modification and redistribution terms and the notices included in released artifacts.
 
 ## Install the development wheel
 
@@ -9,12 +11,36 @@ From a checkout, build with a Rust toolchain and install into a fresh Python env
 ```sh
 uv venv --python 3.12
 uv build --wheel
-uv pip install dist/kaldi_rust-0.1.0a3-*.whl
+uv pip install dist/kaldi_rust-0.1.0a4-*.whl
 uv run --no-sync compute-mfcc-feats --help
 uv run --no-sync python -m unittest discover -s tests
 ```
 
+For command-line use only, a matching prebuilt wheel can also be installed into uv's isolated tool environment. The following command uses Apple Silicon macOS.
+
+```sh
+uv tool install --python 3.12 ./dist/kaldi_rust-0.1.0a4-cp310-abi3-macosx_11_0_arm64.whl
+kaldi-rust-train-chain --help
+```
+
 The wheel contains the Rust extension and Kaldi-style executable entry points. A matching prebuilt wheel installs with uv or pip without a compiler, a Kaldi installation or Conda. The development builds exercised here use Apple Silicon and CPython. Publishing tested wheels on PyPI for multiple operating systems remains a release milestone.
+
+## Train a chain TDNN on CPU
+
+Activate the environment containing the wheel. For an existing mini LibriSpeech `s5` experiment with features and monophone alignments, use the chain driver.
+
+```sh
+. .venv/bin/activate
+./egs/mini_librispeech/chain/run.sh /path/to/s5 exp/chain_tdnn
+```
+
+From a pinned upstream source checkout and a download cache, the full driver prepares the data and alignments with the Rust wheel and then trains the network.
+
+```sh
+./egs/mini_librispeech/run.sh /path/to/kaldi-source /path/to/corpus /path/to/new-experiment
+```
+
+The default recipe trained on 500 real utterances over two epochs. The frame-averaged LF-MMI increased from −1.402817 to −0.588534 after reloading the Kaldi-readable raw network. The [chain guide](egs/mini_librispeech/chain/README.md) covers settings, supported example formats and a short eight-recording run. The [benchmark](docs/mini-librispeech.md) distinguishes this basic architecture from upstream stage 9.
 
 ## What runs today
 
@@ -24,10 +50,13 @@ The wheel has run the original mini-LibriSpeech recipe through monophone, delta-
 | --- | --- |
 | Feature extraction and storage | MFCCs, compressed and uncompressed binary feature archives, SCP offsets, per-speaker CMVN, normalization and delta features. |
 | Language models and graphs | ARPA backoff grammars, constant ARPA compilation, lexicon disambiguation, transcript-to-HMM training graph compilation, HCLG word-search graph construction and FST stochasticity checks. |
+| Chain TDNN training | LF-MMI numerator and denominator forward–backward, phone n-gram estimation, denominator and normalization FSTs, frame and minibatch training, and text/binary raw networks for the single-input affine/ReLU/affine topology. |
 | Acoustic model training | Monophone initialization, phonetic clustering and decision trees, Gaussian mixture splitting, transition and acoustic re-estimation, context-dependent alignment conversion, spliced features, LDA, MLLT and fMLLR. |
 | Alignment and recognition | Transcript-constrained Viterbi alignment, word and phone CTM intervals, GMM word recognition using the graph’s pronunciation lexicon and language model, word lattices, language-model rescoring and word-error scoring. |
 
-The Rust port still needs coverage for online recognition, neural-network training and many other Kaldi commands. The native CPU reference and wheel results are reported separately in the benchmark.
+The original YesNo driver also trained and decoded with the wheel on 8 kHz audio. The catalog includes the exact split, scoring and invoked commands. [YesNo and other upstream drivers](docs/recipes.md)
+
+Online recognition, general nnet3 networks, full upstream chain recipes and many other Kaldi commands still need implementation and testing. The native CPU reference and wheel results are reported separately in the benchmark.
 
 With a prepared static lexicon and grammar, the Python API builds the word-search graph in memory. Its inputs and output use Kaldi and OpenFst binary formats.
 
@@ -57,7 +86,7 @@ The initial upstream reference is [Kaldi at e02e35f](https://github.com/kaldi-as
 | --- | --- |
 | I/O and features | Exchange binary and text objects, keyed archives, SCP offsets, and compressed features in both directions with upstream. Compare MFCC, filterbank, CMVN, and delta outputs on fixed audio. |
 | Classical training and decoding | Run a small reproducible recipe from audio and transcripts through monophone and context-dependent GMM-HMM training, speaker adaptation, graph construction, decoding, and forced alignment. Exchange acoustic models, trees, alignments, graphs, and lattices with upstream at intermediate stages. |
-| Remaining toolkit | Inventory the executables and options in the pinned tree. Cover remaining model families, including neural-network and chain training, online and batch decoding, language modeling, speaker workflows, and CPU/GPU behavior. Record unsupported commands and numerical tolerances. |
+| Remaining toolkit | Inventory the executables and options in the pinned tree. Cover remaining model families, including additional nnet3 architectures and full upstream chain training, online and batch decoding, language modeling, speaker workflows, and CPU/GPU behavior. Record unsupported commands and numerical tolerances. |
 | Python and distribution | Test wheels in clean supported environments without system Kaldi, Conda, or a compiler. Exercise MFA's actual Kalpy calls and selected ESPnet recipes. Test joint installation and representative workflows for pinned versions of both applications. |
 
 The long-term installation target is one uv or pip invocation. MFA currently uses the `kalpy` and `_kalpy` interfaces to Kaldi, and ESPnet2 makes Kaldi optional. The current wheel has its own Python interface and CLI. Compatibility with MFA's bindings and joint installation with ESPnet need separate integration tests. [Kalpy](https://github.com/MontrealCorpusTools/kalpy) · [ESPnet installation](https://github.com/espnet/espnet/blob/master/doc/installation.md)
@@ -73,3 +102,8 @@ A November 2026 search of public GitHub repositories, crates.io, and PyPI identi
 ## Speech recognition experiments
 
 The second project goal is to use the port to train and evaluate ASR on utterances that switch between Korean and English, returning word and phone intervals. Evaluate transcript recognition, phone and word boundaries on known transcripts, and the full pipeline on recognized transcripts separately. Use human-annotated boundaries for alignment accuracy and upstream Kaldi output for implementation parity.
+
+
+## License
+
+Original kaldi-rust code is licensed under Apache 2.0. Kaldi, OpenFst and other third-party contributions retain their applicable licenses and notices. The wheel includes the project license and third-party notices. [Apache 2.0 license](LICENSE) · [Distribution and attributions](docs/licensing.md)

@@ -1,5 +1,9 @@
 //! Kaldi little-endian binary table matrix objects. The integer intervals in
 //! CM are those of kaldi/src/matrix/compressed-matrix.cc.
+//!
+//! Adapted in Rust from the Apache-2.0 Kaldi implementation.
+//! Copyright 2012 Johns Hopkins University (author: Daniel Povey), Frantisek Skala, Wei Shi.
+//! Copyright 2015 Tom Ko. See licenses/Kaldi-COPYING.txt.
 #[derive(Clone, Copy, PartialEq)]
 enum Format {
     Fm,
