@@ -1,4 +1,4 @@
-"""Binary feature and CMVN tables for Kaldi recipe pipelines."""
+"""Feature and CMVN matrix tables for Kaldi recipe pipelines."""
 import argparse
 from contextlib import contextmanager, ExitStack
 import subprocess
@@ -21,8 +21,36 @@ def _read_exact(stream, size):
     return b"".join(chunks)
 
 
+def _bracket_content(stream):
+    # A closing bracket ends the object even if another key follows on
+    # the same line. Leave the next key (or binary object) untouched.
+    content = bytearray()
+    while True:
+        if hasattr(stream, "peek"):
+            block = stream.peek(8192)
+            end = block.find(b"]")
+            chunk = stream.read(end + 1 if end >= 0 else len(block))
+        else:
+            chunk = stream.read(1)
+        if not chunk:
+            raise ValueError("unterminated text matrix")
+        if chunk.endswith(b"]"):
+            content.extend(chunk[:-1])
+            break
+        content.extend(chunk)
+    return content
+
+
 def _object(stream):
-    token = _read_exact(stream, 5)
+    first = stream.read(1)
+    while first and first.isspace():
+        first = stream.read(1)
+    if first == b"[":
+        content = _bracket_content(stream)
+        rows = [[float(v) for v in line.split()]
+                for line in content.replace(b";", b"\n").split(b"\n") if line.strip()]
+        return _native._encode_feature_matrix(rows, False, True, 1)
+    token = first + _read_exact(stream, 4)
     if token in (b"\0BCM2", b"\0BCM3"):
         token += _read_exact(stream, 1)
     if token in (b"\0BFM ", b"\0BDM "):
@@ -34,7 +62,7 @@ def _object(stream):
     return header + _read_exact(stream, _native._feature_payload_size(header))
 
 
-def _archive_records(stream):
+def _archive_records(stream, read_object=_object):
     while True:
         first = stream.read(1)
         while first and first.isspace():
@@ -48,13 +76,14 @@ def _archive_records(stream):
             char = stream.read(1)
         if not char:
             raise ValueError("truncated archive key")
-        yield key.decode(), _object(stream)
+        yield key.decode(), read_object(stream)
 
 
 class _Locations:
     """Keep the last offset-indexed archive open while visiting an SCP table."""
-    def __init__(self):
+    def __init__(self, read_object=_object):
         self.filename = self.stream = None
+        self.read_object = read_object
 
     def close(self):
         if self.stream is not None:
@@ -69,30 +98,37 @@ class _Locations:
                 self.stream = open(filename, "rb")
                 self.filename = filename
             self.stream.seek(int(pos))
-            return _object(self.stream)
+            return self.read_object(self.stream)
         with _input(location) as stream:
-            return _object(stream)
+            return self.read_object(stream)
 
 
-def _objects(rspecifier):
+def _objects(rspecifier, read_object=_object):
     kind = rspecifier.partition(":")[0].split(",")[0]
-    source, _ = _specifier(rspecifier, kind, {"s", "cs", "p"})
+    source, flags = _specifier(rspecifier, kind, {"s", "cs", "o", "p", "t", "b"})
     if kind == "ark":
         with _input(source) as stream:
-            yield from _archive_records(stream)
+            yield from _archive_records(stream, read_object)
     elif kind == "scp":
         with ExitStack() as stack:
             listing = stack.enter_context(_input(source))
-            locations = _Locations()
+            locations = _Locations(read_object)
             stack.callback(locations.close)
             for key, location in _records(listing):
-                yield key, locations.get(location)
+                try:
+                    obj = locations.get(location)
+                except (OSError, ValueError) as exc:
+                    if "p" not in flags:
+                        raise
+                    print(f"Skipping {key}: {exc}", file=sys.stderr)
+                    continue
+                yield key, obj
     else:
         raise ValueError(f"unsupported matrix table: {rspecifier}")
 
 
 def iter_matrices(rspecifier):
-    """Yield (key, rows) from a binary matrix archive or an SCP table."""
+    """Yield (key, rows) from a matrix archive or an SCP table."""
     for key, object_bytes in _objects(rspecifier):
         yield key, _native._decode_feature_matrix(object_bytes)
 
@@ -142,12 +178,46 @@ def _archive_writer(wspecifier):
         yield write
 
 
+def _text_matrix(obj):
+    rows = _native._decode_feature_matrix(obj)
+    if not rows:
+        return b" [ ]\n"
+    return (" [" + "".join("\n  " + " ".join(f"{x:.7g}" for x in row) + " "
+                           for row in rows) + "]\n").encode()
+
+
+@contextmanager
+def _object_table_writer(wspecifier, encode):
+    kind = wspecifier.partition(":")[0].split(",")[0]
+    dest, flags = _specifier(wspecifier, kind, {"t", "b", "scp"})
+    as_text = "t" in flags
+    if kind == "scp":
+        with _input(dest) as listing:
+            targets = dict(_records(listing))
+
+        def write(key, obj):
+            if key not in targets:
+                raise ValueError(f"no output location for {key}")
+            with _output(targets[key]) as stream:
+                stream.write(encode(obj, as_text))
+        yield write
+    elif kind == "ark":
+        with _archive_writer(("ark,scp:" if "scp" in flags else "ark:") + dest) as write:
+            yield lambda key, obj: write(key, encode(obj, as_text))
+    else:
+        raise ValueError(f"unsupported output matrix table: {wspecifier}")
+
+
+def _matrix_archive_writer(wspecifier):
+    return _object_table_writer(wspecifier, lambda obj, text: _text_matrix(obj) if text else obj)
+
+
 @contextmanager
 def matrix_writer(wspecifier, *, compress=False, double_precision=False):
-    """Yield write(key, rows) for a binary ark or ark,scp destination."""
+    """Yield write(key, rows) for a Kaldi matrix table destination."""
     if compress and double_precision:
         raise ValueError("compressed feature matrices use float32")
-    with _archive_writer(wspecifier) as write_object:
+    with _matrix_archive_writer(wspecifier) as write_object:
         def write(key, rows):
             write_object(key, _native._encode_feature_matrix(rows, compress, double_precision, 1))
         yield write
@@ -163,7 +233,7 @@ def _copy_feats(argv):
     args = parser.parse_args(["--compress=true" if arg == "--compress" else arg for arg in argv])
     done = 0
     with ExitStack() as stack:
-        write = stack.enter_context(_archive_writer(args.dest))
+        write = stack.enter_context(_matrix_archive_writer(args.dest))
         lengths = None
         if args.write_num_frames:
             name, flags = _specifier(args.write_num_frames, "ark", {"t"})

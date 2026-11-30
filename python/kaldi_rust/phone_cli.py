@@ -5,7 +5,7 @@ import struct
 import sys
 from contextlib import ExitStack
 
-from ._native import TransitionModel
+from ._native import TransitionModel, copy_transition_model as _copy_transition_model, copy_tree as _copy_tree
 from .align_cli import _writer
 from .cli import _input, _records, _specifier
 from .feature_cli import _output, _read_exact
@@ -141,11 +141,40 @@ def ali_to_pdf():
     _convert(False, sys.argv[1:])
 
 
-def am_info():
-    p = argparse.ArgumentParser(prog="am-info", allow_abbrev=False)
+def _transition_info(name):
+    p = argparse.ArgumentParser(prog=name, allow_abbrev=False)
     p.add_argument("--print-args", choices=("true","false"), default="true")
     p.add_argument("model")
     with _input(p.parse_args().model) as source:
-        counts = TransitionModel(source.read()).info()
+        data = source.read()
+        counts = TransitionModel(data if data.startswith(b"\0B") else _copy_transition_model(data, True)).info()
     for label, count in zip(("phones","pdfs","transition-ids","transition-states"), counts):
         print("number of", label, count)
+
+
+def am_info():
+    _transition_info("am-info")
+
+
+def hmm_info():
+    _transition_info("hmm-info")
+
+
+def _copy_model(name, convert):
+    parser = argparse.ArgumentParser(prog=name, allow_abbrev=False)
+    parser.add_argument("--binary", choices=("true", "false"), default="true")
+    parser.add_argument("model")
+    parser.add_argument("output")
+    args = parser.parse_args()
+    with _input(args.model) as src:
+        data = convert(src.read(), args.binary == "true")
+    with _output(args.output) as dst:
+        dst.write(data)
+
+
+def copy_transition_model():
+    _copy_model("copy-transition-model", _copy_transition_model)
+
+
+def copy_tree():
+    _copy_model("copy-tree", _copy_tree)

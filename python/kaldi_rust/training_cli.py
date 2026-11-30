@@ -160,3 +160,48 @@ def gmm_est():
         if args.write_occs:
             _write(args.write_occs, (" [ " + " ".join(f"{x:.8g}" for x in occs) + " ]\n").encode())
         _write(args.output, result.read_bytes())
+
+def _posterior_stats(signed):
+    from .posterior_cli import _posterior_lookup
+    parser = argparse.ArgumentParser(prog="gmm-acc-stats2" if signed else "gmm-acc-stats", allow_abbrev=False)
+    parser.add_argument("--binary", choices=("true", "false"), default="true")
+    parser.add_argument("--update-flags", default="mvwt")
+    parser.add_argument("model")
+    parser.add_argument("features")
+    parser.add_argument("posteriors")
+    parser.add_argument("output")
+    if signed:
+        parser.add_argument("denominator")
+    args = parser.parse_args()
+    bits = {"m": 1, "v": 2, "w": 4, "t": 8, "a": 15}
+    flags = 0
+    for flag in args.update_flags:
+        if flag not in bits:
+            parser.error(f"unknown GMM update flag {flag!r}")
+        flags |= bits[flag]
+    model = _native._AlignmentModel(_read(args.model), 0, 0)
+    stats = _native.GmmAccumulators(model)
+    den = _native.GmmAccumulators(model) if signed else None
+    done = 0
+    with _posterior_lookup(args.posteriors) as get:
+        for key, features in _objects(args.features):
+            post = get(key)
+            if post is None or not stats.accumulate_posterior(model, features, post, True if signed else None):
+                print(f"missing or wrong-length posterior for {key}", file=sys.stderr)
+                continue
+            if signed:
+                den.accumulate_posterior(model, features, post, False)
+            done += 1
+    binary = args.binary == "true"
+    _write(args.output, stats.bytes(binary, flags))
+    if signed:
+        _write(args.denominator, den.bytes(binary, flags))
+    return 0 if done else 1
+
+
+def gmm_acc_stats():
+    return _posterior_stats(False)
+
+
+def gmm_acc_stats2():
+    return _posterior_stats(True)

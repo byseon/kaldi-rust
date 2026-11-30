@@ -262,3 +262,199 @@ Copyright 2009-2011  Microsoft Corporation
 
 egs/wsj/s5/utils/best_wer.sh
 Copyright 2010-2011 Microsoft Corporation
+
+Neural network model I/O, averaging, computation and diagnostics
+---------------------------------------------------------------
+
+src/nnet3/nnet-nnet.cc
+Copyright      2015  Johns Hopkins University (author: Daniel Povey)
+2016  Daniel Galvez
+
+src/nnet3/nnet-parse.cc
+Copyright      2015  Johns Hopkins University (author: Daniel Povey)
+
+src/nnet3/nnet-component-itf.cc
+Copyright      2015  Johns Hopkins University (author: Daniel Povey)
+2015  Guoguo Chen
+
+src/nnet3/nnet-simple-component.cc
+Copyright 2015-2017  Johns Hopkins University (author: Daniel Povey)
+2015  Xiaohui Zhang
+2015  Guoguo Chen
+2015  Daniel Galvez
+2016  Yiming Wang
+
+src/nnet3/nnet-utils.cc
+Copyright      2015  Johns Hopkins University (author: Daniel Povey)
+2016  Daniel Galvez
+
+src/nnet3/nnet-am-decodable-simple.cc
+Copyright      2015  Johns Hopkins University (author: Daniel Povey)
+
+src/nnet3/am-nnet-simple.cc
+Copyright 2012-2015  Johns Hopkins University (author:  Daniel Povey)
+
+src/nnet3bin/nnet3-am-init.cc
+Copyright 2012-2015  Johns Hopkins University (author:  Daniel Povey)
+
+src/nnet3bin/nnet3-am-copy.cc
+Copyright 2012-2015  Johns Hopkins University (author:  Daniel Povey)
+2016 Daniel Galvez
+
+src/nnet3bin/nnet3-am-info.cc
+Copyright 2012-2015  Johns Hopkins University (author:  Daniel Povey)
+
+src/nnet3bin/nnet3-am-adjust-priors.cc
+Copyright 2014  Johns Hopkins University (author:  Daniel Povey)
+
+src/nnet3bin/nnet3-average.cc
+Copyright 2015  Johns Hopkins University (author:  Daniel Povey)
+
+src/nnet3bin/nnet3-copy.cc
+Copyright 2012  Johns Hopkins University (author:  Daniel Povey)
+2015  Xingyu Na
+
+src/nnet3bin/nnet3-info.cc
+Copyright 2012-2015  Johns Hopkins University (author:  Daniel Povey)
+
+src/nnet3bin/nnet3-compute.cc
+Copyright 2012-2015   Johns Hopkins University (author: Daniel Povey)
+2015   Vimal Manohar
+
+Oracle lattice scoring
+----------------------
+
+src/latbin/lattice-oracle.cc
+Copyright 2011 Gilles Boulianne
+2013 Johns Hopkins University (author: Daniel Povey)
+2015 Guoguo Chen
+
+src/fstext/lattice-weight.h
+Copyright 2009-2012  Microsoft Corporation
+Johns Hopkins University (author: Daniel Povey)
+
+src/fstext/lattice-utils-inl.h
+Copyright 2009-2012  Microsoft Corporation  Johns Hopkins University (Author: Daniel Povey)
+
+src/fstext/factor-inl.h
+Copyright 2009-2011  Microsoft Corporation
+
+Rust transition model I/O, mapped alignment and posterior training commands
+also adapt the following Apache-2.0 Kaldi sources.
+
+src/bin/align-compiled-mapped.cc
+Copyright 2009-2012 Microsoft Corporation, Karel Vesely
+2014 Johns Hopkins University (Daniel Povey)
+
+src/bin/copy-transition-model.cc
+Copyright 2009-2011 Microsoft Corporation
+
+src/bin/hmm-info.cc
+Copyright 2012 Johns Hopkins University (Author: Daniel Povey), Karel Vesely
+
+src/decoder/decoder-wrappers.cc
+Copyright 2014 Johns Hopkins University (author: Daniel Povey)
+
+src/gmmbin/gmm-acc-stats.cc
+Copyright 2009-2012 Microsoft Corporation, Johns Hopkins University (Author: Daniel Povey)
+2014 Guoguo Chen
+
+src/gmmbin/gmm-acc-stats2.cc
+Copyright 2009-2012 Johns Hopkins University (Author: Daniel Povey)
+
+Feature, vector, posterior and pitch ports adapt the following Kaldi sources.
+
+src/featbin/select-feats.cc
+Copyright 2012 Korbinian Riedhammer
+
+src/featbin/shift-feats.cc
+Copyright 2009-2011  Microsoft Corporation
+          2013-2015  Johns Hopkins University (author: Daniel Povey)
+
+src/featbin/subsample-feats.cc
+Copyright 2012-2014  Johns Hopkins University (author: Daniel Povey)
+
+src/featbin/paste-feats.cc
+Copyright 2012 Korbinian Riedhammer
+          2013 Brno University of Technology (Author: Karel Vesely)
+          2013 Johns Hopkins University (Author: Daniel Povey)
+
+src/featbin/concat-feats.cc
+Copyright 2013 Johns Hopkins University (Author: Daniel Povey)
+          2015 Tom Ko
+
+src/featbin/add-deltas-sdc.cc
+Copyright 2009-2011  Microsoft Corporation
+
+src/bin/copy-matrix.cc
+Copyright 2009-2011  Microsoft Corporation
+
+src/bin/matrix-dim.cc
+Copyright 2015  Johns Hopkins University (author: Daniel Povey)
+
+src/bin/copy-vector.cc
+Copyright 2009-2012  Microsoft Corporation
+          2012-2014  Johns Hopkins University (Author: Daniel Povey)
+
+src/bin/copy-int-vector.cc
+Copyright 2009-2011  Microsoft Corporation
+
+src/bin/vector-scale.cc
+Copyright 2009-2011  Microsoft Corporation
+               2014  Johns Hopkins University (author: Daniel Povey)
+
+src/bin/vector-sum.cc
+Copyright      2014  Vimal Manohar
+          2014-2018  Johns Hopkins University (author: Daniel Povey)
+
+src/bin/scale-post.cc
+Copyright 2011  Chao Weng
+          2013  Johns Hopkins University (author: Daniel Povey)
+
+src/bin/copy-post.cc
+Copyright 2011-2012 Johns Hopkins University (Author: Daniel Povey)  Chao Weng
+
+src/bin/weight-post.cc
+Copyright 2009-2011 Chao Weng  Microsoft Corporation
+
+src/bin/sum-post.cc
+Copyright 2011-2013 Johns Hopkins University (Author: Daniel Povey)  Chao Weng
+
+src/bin/post-to-weights.cc
+Copyright 2009-2011 Chao Weng  Microsoft Corporation
+
+src/bin/post-to-pdf-post.cc
+Copyright 2012-2013  Johns Hopkins University (Author: Daniel Povey)
+
+src/bin/post-to-phone-post.cc
+Copyright 2012-2013  Johns Hopkins University (author: Daniel Povey)
+               2019  Daniel Povey
+
+src/feat/pitch-functions.cc
+Copyright    2013  Pegah Ghahremani
+             2014  IMSL, PKU-HKUST (author: Wei Shi)
+             2014  Yanqing Sun, Junjie Wang,
+                   Daniel Povey, Korbinian Riedhammer
+                   Xin Lei
+
+src/feat/resample.cc
+Copyright    2013  Pegah Ghahremani
+             2014  IMSL, PKU-HKUST (author: Wei Shi)
+             2014  Yanqing Sun, Junjie Wang
+             2014  Johns Hopkins University (author: Daniel Povey)
+
+src/featbin/process-kaldi-pitch-feats.cc
+Copyright 2013   Pegah Ghahremani
+                 Johns Hopkins University (author: Daniel Povey)
+          2014   IMSL, PKU-HKUST (author: Wei Shi)
+
+src/featbin/compute-kaldi-pitch-feats.cc
+Copyright 2013        Pegah Ghahremani
+          2013-2014   Johns Hopkins University (author: Daniel Povey)
+
+src/featbin/compute-and-process-kaldi-pitch-feats.cc
+Copyright 2013        Pegah Ghahremani
+          2013-2014   Johns Hopkins University (author: Daniel Povey)
+
+src/bin/copy-tree.cc
+Copyright 2009-2011 Microsoft Corporation

@@ -10,7 +10,7 @@ import tempfile
 
 from . import _native
 from .cli import _input, _records, _specifier
-from .feature_cli import _archive_writer, _Locations, _objects, _output, _read_exact
+from .feature_cli import _archive_writer, _Locations, _object, _objects, _output, _read_exact
 
 
 _VECTOR_TAG = bytes.fromhex("d6fdb27e06000000") + b"vector\x08\0\0\0standard"
@@ -59,7 +59,7 @@ def _graph(stream):
 
 
 def _graphs(spec):
-    name, _ = _specifier(spec, "ark", {"s", "cs", "p"})
+    name, _ = _specifier(spec, "ark", {"s", "cs", "p", "o", "t", "b"})
     with _input(name) as stream:
         while True:
             char = stream.read(1)
@@ -75,17 +75,17 @@ def _graphs(spec):
 
 
 @contextmanager
-def _features(spec):
+def _lookup_table(spec, sequential, read_object):
     if spec.partition(":")[0].split(",")[0] == "scp":
-        source, _ = _specifier(spec, "scp", {"s", "cs", "p"})
+        source, _ = _specifier(spec, "scp", {"s", "cs", "p", "o", "t", "b"})
         with _input(source) as stream:
             index = dict(_records(stream))
-        with closing(_Locations()) as locations:
+        with closing(_Locations(read_object)) as locations:
             yield lambda key: locations.get(index[key]) if key in index else None
         return
 
-    _, flags = _specifier(spec, "ark", {"s", "cs", "p"})
-    with closing(_objects(spec)) as items:
+    _, flags = _specifier(spec, "ark", {"s", "cs", "p", "o", "t", "b"})
+    with closing(sequential(spec)) as items:
         if {"s", "cs"}.issubset(flags):
             current = next(items, None)
             def get(key):
@@ -105,6 +105,10 @@ def _features(spec):
         yield get
 
 
+def _features(spec):
+    return _lookup_table(spec, _objects, _object)
+
+
 @contextmanager
 def _writer(spec):
     dest, flags = _specifier(spec, "ark", {"scp", "t"})
@@ -112,33 +116,43 @@ def _writer(spec):
         yield emit, "t" in flags
 
 
-def _align(argv):
-    parser = argparse.ArgumentParser(prog="gmm-align-compiled", allow_abbrev=False)
+def _align(argv, *, mapped=False):
+    parser = argparse.ArgumentParser(prog="align-compiled-mapped" if mapped else "gmm-align-compiled",
+                                     allow_abbrev=False)
     parser.add_argument("--transition-scale", type=float, default=1.)
     parser.add_argument("--self-loop-scale", type=float, default=1.)
     parser.add_argument("--acoustic-scale", type=float, default=1.)
     parser.add_argument("--beam", type=float, default=200.)
     parser.add_argument("--retry-beam", type=float, default=0.)
-    parser.add_argument("--careful", choices=("false",), default="false",
-                        help="ordinary transcript-constrained alignment")
+    parser.add_argument("--careful", choices=("true", "false"), default="false")
+    parser.add_argument("--binary", choices=("true", "false"), default="true",
+                        help="table output format is selected by the wspecifier, as in Kaldi")
     parser.add_argument("model")
     parser.add_argument("graphs")
     parser.add_argument("features")
     parser.add_argument("alignments")
     parser.add_argument("scores", nargs="?")
-    args = parser.parse_args(argv)
+    args = parser.parse_args(["--careful=true" if a == "--careful" else a for a in argv])
     with _input(args.model) as stream:
-        model = _native._AlignmentModel(stream.read(), args.transition_scale, args.self_loop_scale)
+        aligner = _native._MappedAligner if mapped else _native._AlignmentModel
+        data = stream.read()
+        if mapped and not data.startswith(b"\0B"):
+            data = _native.copy_transition_model(data, True)
+        model = aligner(data, args.transition_scale, args.self_loop_scale)
     done = failed = 0
     with ExitStack() as stack:
-        get = stack.enter_context(_features(args.features))
+        if mapped:
+            get = stack.enter_context(_lookup_table(args.graphs, _graphs, _graph))
+            items = ((key, get(key), feature) for key, feature in _objects(args.features))
+        else:
+            get = stack.enter_context(_features(args.features))
+            items = ((key, graph, get(key)) for key, graph in _graphs(args.graphs))
         write_ali, text = stack.enter_context(_writer(args.alignments))
         if args.scores:
             write_score, score_text = stack.enter_context(_writer(args.scores))
-        for key, graph in _graphs(args.graphs):
-            feature = get(key)
-            result = None if feature is None else model.align(
-                graph, feature, args.acoustic_scale, args.beam, args.retry_beam)
+        for key, graph, feature in items:
+            result = None if feature is None or graph is None else model.align(
+                graph, feature, args.acoustic_scale, args.beam, args.retry_beam, args.careful == "true")
             if result is None:
                 print(f"No alignment for {key}", file=sys.stderr)
                 failed += 1
@@ -165,6 +179,13 @@ def gmm_align_compiled():
         _align(sys.argv[1:])
     except (OSError, ValueError, OverflowError) as exc:
         sys.exit(f"gmm-align-compiled: {exc}")
+
+
+def align_compiled_mapped():
+    try:
+        _align(sys.argv[1:], mapped=True)
+    except (OSError, ValueError, OverflowError) as exc:
+        sys.exit(f"align-compiled-mapped: {exc}")
 
 
 def _boost(argv):

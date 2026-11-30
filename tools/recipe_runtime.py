@@ -41,13 +41,18 @@ def pinned_sources(root, archive, dest):
             source = tarfile.open(archive, "r:gz")
         else:
             subprocess.run(["git", "-C", root, "archive", "--prefix=kaldi/", REVISION,
-                            "egs", "scripts", "tools/config", "src"], stdout=git_tar, check=True)
+                            "egs", "scripts", "tools/config", "src", "CMakeLists.txt"], stdout=git_tar, check=True)
             git_tar.seek(0)
             source = tarfile.open(fileobj=git_tar, mode="r:")
         with source:
+            executable_sources = {}
             for member in source:
                 parts = Path(member.name).parts[1:]
-                if not parts or parts[0] not in {"egs", "scripts", "tools", "src"}:
+                if not parts or parts[0] not in {"egs", "scripts", "tools", "src", "CMakeLists.txt"}:
+                    continue
+                if (len(parts) == 3 and parts[0] == "src" and parts[1].endswith("bin")
+                        and parts[2].endswith(".cc") and member.isfile()):
+                    executable_sources.setdefault(parts[1], []).append(parts[2])
                     continue
                 if parts[0] == "tools" and parts[:2] != ("tools", "config"):
                     continue
@@ -72,6 +77,7 @@ def pinned_sources(root, archive, dest):
                     path.chmod(0o755 if member.mode & 0o111 and (header == b"#!" or path.suffix == ".sh") else 0o644)
                 else:
                     raise ValueError(f"unsupported archive member: {member.name}")
+            (dest / "src/.cmake-binary-sources.json").write_text(json.dumps(executable_sources))
 
 
 def command_paths(work, bin_dir):

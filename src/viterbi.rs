@@ -5,6 +5,7 @@ use std::collections::HashMap;
 pub(crate) struct Arc {
     pub(crate) dest: usize,
     pub(crate) transition: usize,
+    pub(crate) word: u32,
     pub(crate) pdf: usize,
     pub(crate) cost: f64,
 }
@@ -12,7 +13,7 @@ pub(crate) struct Arc {
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) emitting: Vec<Arc>,
-    pub(crate) epsilons: Vec<(usize, f64)>,
+    pub(crate) epsilons: Vec<(usize, f64, u32)>,
     pub(crate) final_cost: Option<f64>,
 }
 
@@ -47,10 +48,10 @@ fn graph(text: &str, pdfs: &[usize], costs: Option<&[f64]>) -> Result<Vec<State>
             4 | 5 => {
                 let dest = state_id(fields[1])?;
                 let transition: usize = fields[2].parse().map_err(|_| err())?;
-                let _: u32 = fields[3].parse().map_err(|_| err())?; // word label
+                let word: u32 = fields[3].parse().map_err(|_| err())?; // word label
                 let cost = weight(fields.get(4))?;
                 if transition == 0 {
-                    states[src].epsilons.push((dest, cost));
+                    states[src].epsilons.push((dest, cost, word));
                 } else {
                     let pdf = *pdfs
                         .get(transition - 1)
@@ -59,6 +60,7 @@ fn graph(text: &str, pdfs: &[usize], costs: Option<&[f64]>) -> Result<Vec<State>
                     states[src].emitting.push(Arc {
                         dest,
                         transition,
+                        word,
                         pdf,
                         cost,
                     });
@@ -79,6 +81,7 @@ struct Token {
     // Traceback node for the previous frame and ID for the current frame.
     back: usize,
     transition: usize,
+    word_back: usize,
 }
 
 impl Token {
@@ -86,6 +89,7 @@ impl Token {
         cost: f64::INFINITY,
         back: usize::MAX,
         transition: 0,
+        word_back: usize::MAX,
     };
 }
 
@@ -102,12 +106,22 @@ fn hash_order(ids: &mut [usize], buckets: usize, states: usize) {
     }
 }
 
+// Word labels may occur on epsilon arcs, including before or after a frame.
+fn append_word(trace: &mut Vec<(usize, u32)>, previous: usize, label: u32) -> usize {
+    if label == 0 {
+        return previous;
+    }
+    trace.push((previous, label));
+    trace.len() - 1
+}
+
 fn epsilon_closure(
     states: &[State],
     tokens: &mut [Token],
     ids: &mut Vec<usize>,
     cutoff: f64,
     hash_size: usize,
+    word_trace: &mut Vec<(usize, u32)>,
 ) -> Result<(), String> {
     hash_order(ids, hash_size, states.len());
     let mut stack = ids.clone();
@@ -117,7 +131,7 @@ fn epsilon_closure(
         if token.cost > cutoff {
             continue;
         }
-        for &(dest, weight) in &states[s].epsilons {
+        for &(dest, weight, word) in &states[s].epsilons {
             let cost = token.cost + weight;
             if cost <= cutoff && cost < tokens[dest].cost {
                 depth[dest] = depth[s] + 1;
@@ -127,7 +141,11 @@ fn epsilon_closure(
                 if !tokens[dest].cost.is_finite() {
                     ids.push(dest);
                 }
-                tokens[dest] = Token { cost, ..token };
+                tokens[dest] = Token {
+                    cost,
+                    word_back: append_word(word_trace, token.word_back, word),
+                    ..token
+                };
                 stack.push(dest);
             }
         }
@@ -138,6 +156,8 @@ fn epsilon_closure(
 
 type Alignment = (Vec<usize>, f64);
 
+pub(crate) type LabeledAlignment = (Vec<usize>, Vec<u32>, f64);
+
 pub(crate) fn search(
     states: &[State],
     start: usize,
@@ -145,8 +165,9 @@ pub(crate) fn search(
     scale: f64,
     beam: f64,
     min_active: usize,
-) -> Result<Option<Alignment>, String> {
+) -> Result<Option<LabeledAlignment>, String> {
     let mut traces = Vec::new();
+    let mut word_trace = Vec::new();
     let mut active = vec![Token::ABSENT; states.len()];
     let mut next = active.clone();
     let mut ids = vec![start];
@@ -154,7 +175,14 @@ pub(crate) fn search(
     let mut hash_size = 1000;
     let mut costs = Vec::new();
     active[start].cost = 0.0;
-    epsilon_closure(states, &mut active, &mut ids, f64::INFINITY, hash_size)?;
+    epsilon_closure(
+        states,
+        &mut active,
+        &mut ids,
+        f64::INFINITY,
+        hash_size,
+        &mut word_trace,
+    )?;
     for frame in scores {
         let Some(&best_state) = ids
             .iter()
@@ -204,12 +232,20 @@ pub(crate) fn search(
                             cost,
                             back: token.back,
                             transition: arc.transition,
+                            word_back: append_word(&mut word_trace, token.word_back, arc.word),
                         };
                     }
                 }
             }
         }
-        epsilon_closure(states, &mut next, &mut next_ids, next_cut, hash_size)?;
+        epsilon_closure(
+            states,
+            &mut next,
+            &mut next_ids,
+            next_cut,
+            hash_size,
+            &mut word_trace,
+        )?;
         for &s in &next_ids {
             let token = &mut next[s];
             traces.push((token.back, token.transition));
@@ -222,10 +258,11 @@ pub(crate) fn search(
         .iter()
         .filter_map(|&s| {
             let cost = active[s].cost + states[s].final_cost?;
-            cost.is_finite().then_some((cost, active[s].back))
+            cost.is_finite()
+                .then_some((cost, active[s].back, active[s].word_back))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0));
-    let Some((cost, mut node)) = winner else {
+    let Some((cost, mut node, mut word_node)) = winner else {
         return Ok(None);
     };
     let mut path = Vec::with_capacity(scores.len());
@@ -235,7 +272,14 @@ pub(crate) fn search(
         node = back;
     }
     path.reverse();
-    Ok(Some((path, -cost)))
+    let mut words = Vec::new();
+    while word_node != usize::MAX {
+        let (parent, word) = word_trace[word_node];
+        words.push(word);
+        word_node = parent;
+    }
+    words.reverse();
+    Ok(Some((path, words, -cost)))
 }
 
 /// Align one utterance to a numeric OpenFst text transducer using frame-by-pdf
@@ -289,7 +333,9 @@ fn viterbi_align(
         if result.is_none() && retry_beam != 0.0 {
             result = search(&states, 0, &log_likelihoods, acoustic_scale, retry_beam, 0)?;
         }
-        result.ok_or_else(|| "no final path for this utterance within the beam".into())
+        result
+            .map(|(ids, _, score)| (ids, score))
+            .ok_or_else(|| "no final path for this utterance within the beam".into())
     };
     py.detach(align).map_err(PyValueError::new_err)
 }

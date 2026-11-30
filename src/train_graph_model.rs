@@ -231,6 +231,61 @@ impl Event {
     }
 }
 
+// Text EventMap tokens follow the same prefix traversal as the binary representation.
+struct TreeTokens<'a>(std::iter::Peekable<std::str::SplitWhitespace<'a>>);
+
+impl<'a> TreeTokens<'a> {
+    fn next(&mut self) -> PyResult<&'a str> {
+        self.0
+            .next()
+            .ok_or_else(|| invalid("truncated context-dependency tree"))
+    }
+
+    fn expect(&mut self, value: &str) -> PyResult<()> {
+        let token = self.next()?;
+        if token != value {
+            return Err(invalid(format!("expected {value}, found {token}")));
+        }
+        Ok(())
+    }
+
+    fn event(&mut self) -> PyResult<Event> {
+        match self.next()? {
+            "NULL" => Ok(Event::Empty),
+            "CE" => Ok(Event::Leaf(
+                self.next()?.parse::<u32>().map_err(invalid)? as usize
+            )),
+            "TE" => {
+                let key = self.next()?.parse().map_err(invalid)?;
+                let n = self.next()?.parse::<u32>().map_err(invalid)?;
+                self.expect("(")?;
+                let mut children = Vec::new();
+                for _ in 0..n {
+                    children.push(self.event()?);
+                }
+                self.expect(")")?;
+                Ok(Event::Table(key, children))
+            }
+            "SE" => {
+                let key = self.next()?.parse().map_err(invalid)?;
+                self.expect("[")?;
+                let mut yes = Vec::new();
+                while self.0.peek() != Some(&"]") {
+                    yes.push(self.next()?.parse().map_err(invalid)?);
+                }
+                self.expect("]")?;
+                self.expect("{")?;
+                let pair = (self.event()?, self.event()?);
+                self.expect("}")?;
+                yes.sort_unstable();
+                yes.dedup();
+                Ok(Event::Split(key, yes, Box::new(pair)))
+            }
+            tag => Err(invalid(format!("unknown event map tag {tag:?}"))),
+        }
+    }
+}
+
 pub(super) struct Tree {
     pub width: usize,
     pub central: usize,
@@ -238,12 +293,38 @@ pub(super) struct Tree {
 }
 impl Tree {
     pub fn read(data: &[u8]) -> PyResult<Self> {
+        if !data.starts_with(b"\0B") {
+            let text = std::str::from_utf8(data).map_err(invalid)?;
+            let mut r = TreeTokens(text.split_whitespace().peekable());
+            r.expect("ContextDependency")?;
+            let width = r.next()?.parse::<u32>().map_err(invalid)? as usize;
+            let central = r.next()?.parse::<u32>().map_err(invalid)? as usize;
+            if central >= width {
+                return Err(invalid("invalid central context position"));
+            }
+            if r.0.peek() == Some(&"ToLength") {
+                r.next()?;
+                r.event()?;
+            }
+            r.expect("ToPdf")?;
+            let root = r.event()?;
+            r.expect("EndContextDependency")?;
+            return Ok(Self {
+                width,
+                central,
+                root,
+            });
+        }
         let mut r = BinaryModel(data);
         r.expect(b"\0BContextDependency ")?;
         let width = r.size()?;
         let central = r.size()?;
         if central >= width {
             return Err(invalid("invalid central context position"));
+        }
+        if r.0.starts_with(b"ToLength ") {
+            r.expect(b"ToLength ")?;
+            Event::read(&mut r)?;
         }
         r.expect(b"ToPdf ")?;
         let root = Event::read(&mut r)?;
@@ -253,6 +334,19 @@ impl Tree {
             central,
             root,
         })
+    }
+    pub(crate) fn encode(&self, binary: bool) -> Vec<u8> {
+        let mut out = crate::mono::Output::new(binary);
+        out.token("ContextDependency");
+        out.int(self.width as i32);
+        out.int(self.central as i32);
+        out.token("ToPdf");
+        self.root.write(&mut out);
+        out.token("EndContextDependency");
+        if !binary {
+            out.bytes.push(b'\n');
+        }
+        out.bytes
     }
     pub(crate) fn map_event(&self, event: &[(i32, i32)]) -> PyResult<usize> {
         self.root

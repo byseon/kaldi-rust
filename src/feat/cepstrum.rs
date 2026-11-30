@@ -69,7 +69,7 @@ pub(super) fn dct_row(index: usize, count: usize) -> Vec<f32> {
 
 /// Group the DCT products into the same lanes as the OpenBLAS ARM64 SGEMV
 /// used by our reference build. Kaldi applies each row in single precision.
-pub(super) fn project(row: &[f32], values: &[f32]) -> f32 {
+pub(crate) fn project(row: &[f32], values: &[f32]) -> f32 {
     let mut sums = [0f32; 16];
     let mut i = 0;
     while i + 32 <= row.len() {
@@ -97,12 +97,17 @@ pub(super) fn project(row: &[f32], values: &[f32]) -> f32 {
 
 /// Raw frame energy uses Kaldi's single-precision VecVec (SDOT).
 pub(super) fn energy(values: &[f32]) -> f32 {
+    dot(values, values)
+}
+
+/// Single-precision input dot product using the SDOT reduction order.
+pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
+    debug_assert_eq!(a.len(), b.len());
     let mut lanes = [0f32; 32];
-    let chunks = values.chunks_exact(64);
-    let tail = chunks.remainder();
-    for chunk in chunks {
-        for (i, &v) in chunk.iter().enumerate() {
-            lanes[i % 32] = v.mul_add(v, lanes[i % 32]);
+    let bulk = a.len() / 64 * 64;
+    for offset in (0..bulk).step_by(64) {
+        for i in 0..64 {
+            lanes[i % 32] = a[offset + i].mul_add(b[offset + i], lanes[i % 32]);
         }
     }
     let mut sums = [0f32; 4];
@@ -111,5 +116,8 @@ pub(super) fn energy(values: &[f32]) -> f32 {
             + ((lanes[16 + i] + lanes[20 + i]) + (lanes[24 + i] + lanes[28 + i]));
     }
     let sum = (sums[0] + sums[1]) + (sums[2] + sums[3]);
-    tail.iter().fold(sum, |total, &x| x.mul_add(x, total))
+    a[bulk..]
+        .iter()
+        .zip(&b[bulk..])
+        .fold(sum, |total, (&x, &y)| x.mul_add(y, total))
 }

@@ -24,7 +24,9 @@ Add `--features-only` and choose a fresh work directory for a shorter first run.
 python tools/kaldi_recipe.py commands
 ```
 
-The pinned upstream Makefiles declare 518 names, including conditional build targets. At 0.1.0a4, the package declares 84 of those names, ten OpenFst programs, and two project-specific chain-training entry points. The `commands` report above measures the selected installation. Each recipe also chooses its own command options, models, shell utilities and data. In a guard test, the native C++ commands were on PATH while the corresponding wheel launchers were hidden. The feature stage exited with code 1 and recorded both missing commands, `compute-mfcc-feats` and `copy-feats`.
+The pinned upstream Makefiles declare 518 names, including conditional build targets. CMake adds `apply-cmvn-online-cuda`, bringing the combined inventory to 519. Version 0.1.0a4 installed 84 original names. Version 0.1.0a5 installs 121. The [command inventory](kaldi-commands.md) lists every missing program by directory. Regenerate it with `commands --format markdown` or use `commands --missing` for tab-separated results. The wheel also ships separate OpenFst and project-specific commands.
+
+Command names measure packaging coverage. The [nnet3 model tools](../src/tdnn/README.md) handle the basic spliced affine/ReLU/affine TDNN used by the example. The pitch commands process complete recordings, and `lattice-oracle --write-lattices` extracts paths from acyclic lattices. Individual recipes may require other models or options. In a guard test, a native Kaldi installation was on PATH while two wheel launchers were hidden. The feature stage exited with code 1 and recorded both missing commands, `compute-mfcc-feats` and `copy-feats`.
 
 ## Try other recipes with the wheel
 

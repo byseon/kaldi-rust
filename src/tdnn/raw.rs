@@ -1,5 +1,9 @@
+//! Kaldi nnet3 raw model layout and ReLU accumulator serialization.
+//! Source attributions are listed in licenses/Kaldi-port-notices.txt.
 use super::*;
 use crate::gmm::BinaryModel;
+
+mod info;
 
 struct Node {
     name: String,
@@ -38,7 +42,9 @@ impl Node {
 }
 
 fn identifier(s: &str) -> bool {
-    !s.is_empty()
+    s.as_bytes()
+        .first()
+        .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_')
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
@@ -47,6 +53,144 @@ pub(super) struct Layout {
     hidden: Node,
     relu: Node,
     logits: Node,
+}
+
+impl Layout {
+    pub(super) fn rename_node(
+        &mut self,
+        output: &mut String,
+        old: &str,
+        new: &str,
+    ) -> Result<(), String> {
+        let mut names = [
+            &mut self.hidden.name,
+            &mut self.relu.name,
+            &mut self.logits.name,
+            output,
+        ];
+        if !identifier(new) || new == "input" || names.iter().any(|n| n.as_str() == new) {
+            return Err(format!("invalid or duplicate node name: {new}"));
+        }
+        let name = names
+            .iter_mut()
+            .find(|n| n.as_str() == old)
+            .ok_or_else(|| format!("expected a component or output node, got {old}"))?;
+        **name = new.to_owned();
+        Ok(())
+    }
+}
+
+/// Kaldi keeps double-precision sums in memory and writes float32 averages.
+#[derive(Default)]
+pub(super) struct ReluStats {
+    value_sum: Vec<f64>,
+    deriv_sum: Vec<f64>,
+    count: f64,
+    oderiv_sumsq: Vec<f64>,
+    oderiv_count: f64,
+    repaired: f64,
+    processed: f64,
+}
+
+impl ReluStats {
+    fn expand_averages(&mut self) {
+        for v in self.value_sum.iter_mut().chain(&mut self.deriv_sum) {
+            *v *= self.count;
+        }
+        for v in &mut self.oderiv_sumsq {
+            *v = *v * *v * self.oderiv_count;
+        }
+    }
+
+    pub(super) fn scale(&mut self, factor: f64) {
+        for v in self
+            .value_sum
+            .iter_mut()
+            .chain(&mut self.deriv_sum)
+            .chain(&mut self.oderiv_sumsq)
+        {
+            *v *= factor;
+        }
+        self.count *= factor;
+        self.oderiv_count *= factor;
+        self.repaired *= factor;
+        self.processed *= factor;
+    }
+
+    pub(super) fn add(&mut self, other: &Self, weight: f64) {
+        for (dst, src) in [
+            (&mut self.value_sum, &other.value_sum),
+            (&mut self.deriv_sum, &other.deriv_sum),
+            (&mut self.oderiv_sumsq, &other.oderiv_sumsq),
+        ] {
+            if dst.is_empty() {
+                dst.resize(src.len(), 0.);
+            }
+            for (a, b) in dst.iter_mut().zip(src) {
+                *a += weight * b;
+            }
+        }
+        self.count += weight * other.count;
+        self.oderiv_count += weight * other.oderiv_count;
+        self.repaired += weight * other.repaired;
+        self.processed += weight * other.processed;
+    }
+
+    fn write<W: Write>(&self, out: &mut W, binary: bool) -> io::Result<()> {
+        let vector =
+            |out: &mut W, name: &str, sums: &[f64], count: f64, rms: bool| -> io::Result<()> {
+                let scale = if count == 0. {
+                    1.
+                } else {
+                    count.recip() as f32
+                };
+                let values = sums.iter().map(|&sum| {
+                    let avg = sum as f32 * scale;
+                    if rms {
+                        avg.max(0.).sqrt()
+                    } else {
+                        avg
+                    }
+                });
+                write!(out, "{name} ")?;
+                if binary {
+                    out.write_all(b"FV ")?;
+                    binary_int(out, sums.len())?;
+                    for value in values {
+                        binary_scalar(out, f64::from(value))?;
+                    }
+                } else {
+                    write!(out, "[")?;
+                    for value in values {
+                        write!(out, " {value}")?;
+                    }
+                    writeln!(out, " ]")?;
+                }
+                Ok(())
+            };
+        let scalar = |out: &mut W, name: &str, value: f64| -> io::Result<()> {
+            write!(out, "{name} ")?;
+            if binary {
+                out.write_all(&[8])?;
+                out.write_all(&value.to_le_bytes())
+            } else {
+                write!(out, "{value} ")
+            }
+        };
+        vector(out, "<ValueAvg>", &self.value_sum, self.count, false)?;
+        vector(out, "<DerivAvg>", &self.deriv_sum, self.count, false)?;
+        scalar(out, "<Count>", self.count)?;
+        vector(
+            out,
+            "<OderivRms>",
+            &self.oderiv_sumsq,
+            self.oderiv_count,
+            true,
+        )?;
+        scalar(out, "<OderivCount>", self.oderiv_count)?;
+        scalar(out, "<NumDimsSelfRepaired>", self.repaired)?;
+        scalar(out, "<NumDimsProcessed>", self.processed)
+    }
 }
 
 impl Default for Layout {
@@ -168,12 +312,22 @@ impl<'a> Reader<'a> {
         Ok(array.trim())
     }
 
-    fn stat_vector(&mut self, dim: usize) -> Result<(), String> {
+    fn stat_vector(&mut self, tag: &str, dim: usize) -> Result<Vec<f64>, String> {
+        self.expect(tag)?;
         let values = Self::values(self.array()?)?;
         if !values.is_empty() && values.len() != dim {
             return Err("invalid ReLU statistics dimension".into());
         }
-        Ok(())
+        Ok(values)
+    }
+
+    fn stat_scalar(&mut self, tag: &str) -> Result<f64, String> {
+        self.expect(tag)?;
+        let value = self.number::<f64>()?;
+        if !value.is_finite() {
+            return Err("non-finite ReLU statistic".into());
+        }
+        Ok(value)
     }
 
     fn values(line: &str) -> Result<Vec<f64>, String> {
@@ -230,39 +384,48 @@ impl ChainTdnn {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
         let tmp = tempfile::NamedTempFile::new_in(dir)?;
-        {
-            let mut out = BufWriter::new(tmp.as_file());
-            if binary {
-                out.write_all(b"\0B")?;
-            }
-            // ReadToken consumes the space; Nnet::Read then consumes the newline.
-            writeln!(
-                out,
-                "<Nnet3> \ninput-node name=input dim={}",
-                self.input_dim
-            )?;
-            self.layout
-                .hidden
-                .write(&mut out, &descriptor(&self.offsets))?;
-            self.layout.relu.write(&mut out, &self.layout.hidden.name)?;
-            self.layout.logits.write(&mut out, &self.layout.relu.name)?;
-            writeln!(
-                out,
-                "output-node name={} input={} objective=linear\n",
-                self.output_name, self.layout.logits.name
-            )?;
-            if binary {
-                self.binary_components(&mut out)?;
-            } else {
-                writeln!(out, "<NumComponents> 3")?;
-                write_affine(&mut out, &self.layout.hidden.component, &self.hidden)?;
-                writeln!(out, "<ComponentName> {} <RectifiedLinearComponent> <Dim> {} <ValueAvg> [ ] <DerivAvg> [ ] <Count> 0 </RectifiedLinearComponent>", self.layout.relu.component,self.hidden_dim())?;
-                write_affine(&mut out, &self.layout.logits.component, &self.output)?;
-                writeln!(out, "</Nnet3>")?;
-            }
-            out.flush()?;
-        }
+        let mut out = BufWriter::new(tmp.as_file());
+        self.write_raw(&mut out, binary)?;
+        out.flush()?;
+        drop(out);
         tmp.persist(path)?;
+        Ok(())
+    }
+
+    pub(super) fn write_raw(&self, out: &mut impl Write, binary: bool) -> io::Result<()> {
+        if binary {
+            out.write_all(b"\0B")?;
+        }
+        // ReadToken consumes the space; Nnet::Read then consumes the newline.
+        writeln!(
+            out,
+            "<Nnet3> \ninput-node name=input dim={}",
+            self.input_dim
+        )?;
+        self.layout.hidden.write(out, &descriptor(&self.offsets))?;
+        self.layout.relu.write(out, &self.layout.hidden.name)?;
+        self.layout.logits.write(out, &self.layout.relu.name)?;
+        writeln!(
+            out,
+            "output-node name={} input={} objective=linear\n",
+            self.output_name, self.layout.logits.name
+        )?;
+        if binary {
+            self.binary_components(out)?;
+        } else {
+            writeln!(out, "<NumComponents> 3")?;
+            write_affine(out, &self.layout.hidden.component, &self.hidden)?;
+            write!(
+                out,
+                "<ComponentName> {} <RectifiedLinearComponent> <Dim> {} ",
+                self.layout.relu.component,
+                self.hidden_dim()
+            )?;
+            self.relu_stats.write(out, false)?;
+            writeln!(out, "</RectifiedLinearComponent>")?;
+            write_affine(out, &self.layout.logits.component, &self.output)?;
+            writeln!(out, "</Nnet3>")?;
+        }
         Ok(())
     }
 
@@ -281,26 +444,24 @@ impl ChainTdnn {
         if reader.number::<usize>()? != hidden.bias.len() {
             return Err("ReLU dimension does not match hidden affine output".into());
         }
-        // The plain ReLU has no self-repair term. Its diagnostic accumulators
-        // do not affect forward scores or the derivative of the activation.
-        for tag in ["<ValueAvg>", "<DerivAvg>"] {
-            reader.expect(tag)?;
-            reader.stat_vector(hidden.bias.len())?;
-        }
-        reader.expect("<Count>")?;
-        reader.number::<f64>()?;
+        let dim = hidden.bias.len();
+        let mut relu_stats = ReluStats {
+            value_sum: reader.stat_vector("<ValueAvg>", dim)?,
+            deriv_sum: reader.stat_vector("<DerivAvg>", dim)?,
+            count: reader.stat_scalar("<Count>")?,
+            ..Default::default()
+        };
         if reader.0.trim_start().starts_with("<OderivRms>") {
-            reader.expect("<OderivRms>")?;
-            reader.stat_vector(hidden.bias.len())?;
-            reader.expect("<OderivCount>")?;
-            reader.number::<f64>()?;
+            relu_stats.oderiv_sumsq = reader.stat_vector("<OderivRms>", dim)?;
+            relu_stats.oderiv_count = reader.stat_scalar("<OderivCount>")?;
         }
-        for tag in ["<NumDimsSelfRepaired>", "<NumDimsProcessed>"] {
-            if reader.0.trim_start().starts_with(tag) {
-                reader.expect(tag)?;
-                reader.number::<f64>()?;
-            }
+        if reader.0.trim_start().starts_with("<NumDimsSelfRepaired>") {
+            relu_stats.repaired = reader.stat_scalar("<NumDimsSelfRepaired>")?;
         }
+        if reader.0.trim_start().starts_with("<NumDimsProcessed>") {
+            relu_stats.processed = reader.stat_scalar("<NumDimsProcessed>")?;
+        }
+        relu_stats.expand_averages();
         reader.expect("</RectifiedLinearComponent>")?;
         let output = reader.affine(&layout.logits.component, hidden.bias.len())?;
         reader.expect("</Nnet3>")?;
@@ -312,6 +473,7 @@ impl ChainTdnn {
             offsets,
             output_name,
             layout,
+            relu_stats,
             hidden,
             output,
         })
@@ -423,7 +585,8 @@ fn read_binary_affine(input: &mut BinaryModel, name: &str, width: usize) -> PyRe
     })
 }
 
-fn skip_stat_vector(input: &mut BinaryModel, dim: usize) -> PyResult<()> {
+pub(super) fn binary_vector(input: &mut BinaryModel, tag: &[u8], dim: usize) -> PyResult<Vec<f64>> {
+    input.expect(tag)?;
     let width = match input.take(3)? {
         b"FV " => 4,
         b"DV " => 8,
@@ -431,10 +594,32 @@ fn skip_stat_vector(input: &mut BinaryModel, dim: usize) -> PyResult<()> {
     };
     let n = input.size()?;
     if n != 0 && n != dim {
-        return Err(PyValueError::new_err("invalid ReLU statistics dimension"));
+        return Err(PyValueError::new_err("invalid nnet3 vector dimension"));
     }
-    input.take(n * width)?;
-    Ok(())
+    input
+        .take(n * width)?
+        .chunks_exact(width)
+        .map(|v| {
+            let value = if width == 4 {
+                f64::from(f32::from_le_bytes(v.try_into().unwrap()))
+            } else {
+                f64::from_le_bytes(v.try_into().unwrap())
+            };
+            if !value.is_finite() {
+                return Err(PyValueError::new_err("non-finite nnet3 vector element"));
+            }
+            Ok(value)
+        })
+        .collect()
+}
+
+fn binary_stat_scalar(input: &mut BinaryModel, tag: &[u8]) -> PyResult<f64> {
+    input.expect(tag)?;
+    let value = input.scalar()?;
+    if !value.is_finite() {
+        return Err(PyValueError::new_err("non-finite ReLU statistic"));
+    }
+    Ok(value)
 }
 
 impl ChainTdnn {
@@ -448,19 +633,21 @@ impl ChainTdnn {
             self.layout.relu.component
         )?;
         binary_int(out, self.hidden_dim())?;
-        for tag in [b"<ValueAvg> FV " as &[u8], b"<DerivAvg> FV "] {
-            out.write_all(tag)?;
-            binary_int(out, 0)?;
-        }
-        out.write_all(b"<Count> ")?;
-        out.write_all(&[8])?;
-        out.write_all(&0.0f64.to_le_bytes())?;
+        self.relu_stats.write(out, true)?;
         out.write_all(b"</RectifiedLinearComponent> ")?;
         write_binary_affine(out, &self.layout.logits.component, &self.output)?;
         out.write_all(b"</Nnet3> ")
     }
 
     pub(super) fn parse_binary(raw: &[u8]) -> PyResult<Self> {
+        let (model, tail) = Self::parse_binary_prefix(raw)?;
+        if !tail.iter().all(u8::is_ascii_whitespace) {
+            return Err(PyValueError::new_err("trailing binary nnet3 data"));
+        }
+        Ok(model)
+    }
+
+    pub(super) fn parse_binary_prefix(raw: &[u8]) -> PyResult<(Self, &[u8])> {
         let mut input = BinaryModel(raw);
         input.expect(b"\0B")?;
         let n = input
@@ -488,37 +675,38 @@ impl ChainTdnn {
         if input.size()? != hidden.bias.len() {
             return Err(PyValueError::new_err("invalid ReLU dimension"));
         }
-        for tag in [b"<ValueAvg> " as &[u8], b"<DerivAvg> "] {
-            input.expect(tag)?;
-            skip_stat_vector(&mut input, hidden.bias.len())?;
-        }
-        input.expect(b"<Count> ")?;
-        input.scalar()?;
+        let dim = hidden.bias.len();
+        let mut relu_stats = ReluStats {
+            value_sum: binary_vector(&mut input, b"<ValueAvg> ", dim)?,
+            deriv_sum: binary_vector(&mut input, b"<DerivAvg> ", dim)?,
+            count: binary_stat_scalar(&mut input, b"<Count> ")?,
+            ..Default::default()
+        };
         if input.0.starts_with(b"<OderivRms> ") {
-            input.expect(b"<OderivRms> ")?;
-            skip_stat_vector(&mut input, hidden.bias.len())?;
-            input.expect(b"<OderivCount> ")?;
-            input.scalar()?;
+            relu_stats.oderiv_sumsq = binary_vector(&mut input, b"<OderivRms> ", dim)?;
+            relu_stats.oderiv_count = binary_stat_scalar(&mut input, b"<OderivCount> ")?;
         }
-        for tag in [b"<NumDimsSelfRepaired> " as &[u8], b"<NumDimsProcessed> "] {
-            if input.0.starts_with(tag) {
-                input.expect(tag)?;
-                input.scalar()?;
-            }
+        if input.0.starts_with(b"<NumDimsSelfRepaired> ") {
+            relu_stats.repaired = binary_stat_scalar(&mut input, b"<NumDimsSelfRepaired> ")?;
         }
+        if input.0.starts_with(b"<NumDimsProcessed> ") {
+            relu_stats.processed = binary_stat_scalar(&mut input, b"<NumDimsProcessed> ")?;
+        }
+        relu_stats.expand_averages();
         input.expect(b"</RectifiedLinearComponent> ")?;
         let output = read_binary_affine(&mut input, &layout.logits.component, hidden.bias.len())?;
         input.expect(b"</Nnet3> ")?;
-        if !input.0.iter().all(u8::is_ascii_whitespace) {
-            return Err(PyValueError::new_err("trailing binary nnet3 data"));
-        }
-        Ok(Self {
-            input_dim,
-            offsets,
-            output_name,
-            layout,
-            hidden,
-            output,
-        })
+        Ok((
+            Self {
+                input_dim,
+                offsets,
+                output_name,
+                layout,
+                relu_stats,
+                hidden,
+                output,
+            },
+            input.0,
+        ))
     }
 }

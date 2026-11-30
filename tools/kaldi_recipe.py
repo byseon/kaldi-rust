@@ -22,6 +22,52 @@ EXTRA = {
 MINI = "mini_librispeech/s5"
 
 
+def command_report(groups, available, version, fmt, missing_only):
+    upstream = set().union(*groups.values())
+    present = upstream & available
+    summary = f"kaldi-rust {version}: {len(present)}/{len(upstream)} Kaldi command names"
+    if fmt == "markdown":
+        yield "# Kaldi command inventory"
+        yield ""
+        yield summary + f", {len(upstream - present)} missing."
+        yield ""
+        yield (f"Source: [Kaldi executable directories](https://github.com/kaldi-asr/kaldi/tree/{REVISION}/src), "
+               "including conditional Make and CMake targets. CMake also builds `apply-cmvn-online-cuda`. "
+               "Installed names are executable console scripts owned by the "
+               "selected wheel. Option coverage, model types and numerical agreement require execution tests.")
+        yield ""
+        yield "| Directory | Upstream | In wheel | Missing |"
+        yield "| --- | ---: | ---: | ---: |"
+        for group, names in groups.items():
+            count = len(present.intersection(names))
+            yield f"| `{group}` | {len(names)} | {count} | {len(names) - count} |"
+        for group, names in groups.items():
+            missing = sorted(set(names) - present)
+            if missing:
+                yield ""
+                yield f"## Missing from `{group}`"
+                yield ""
+                yield ", ".join(f"`{name}`" for name in missing)
+        if not missing_only:
+            yield ""
+            yield "## Installed Kaldi names"
+            yield ""
+            yield ", ".join(f"`{name}`" for name in sorted(present))
+            yield ""
+            yield "## Other wheel commands"
+            yield ""
+            yield ", ".join(f"`{name}`" for name in sorted(available - upstream))
+        return
+    yield summary
+    for group, names in groups.items():
+        for name in names:
+            if name not in present or not missing_only:
+                yield "\t".join((group, name, "wheel" if name in present else "missing"))
+    if not missing_only:
+        for name in sorted(available - upstream):
+            yield "\t".join(("additional", name, "wheel"))
+
+
 def catalog(egs):
     recipes = {}
     for recipe in sorted(egs.glob("*/*")):
@@ -42,7 +88,9 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     view = commands.add_parser("list", help="list recipe IDs, or all drivers for one recipe")
     view.add_argument("recipe", nargs="?")
-    coverage = commands.add_parser("commands", help="compare wheel entry points with upstream Makefiles")
+    coverage = commands.add_parser("commands", help="compare wheel entry points with upstream Make and CMake executables")
+    coverage.add_argument("--missing", action="store_true", help="list only absent command names")
+    coverage.add_argument("--format", choices=("tsv", "markdown"), default="tsv")
     coverage.add_argument("--bin-dir", type=Path, default=Path(sys.executable).parent,
                           help="wheel environment's bin directory containing python")
     reference = commands.add_parser("reference", help="execute the upstream driver with its native environment")
@@ -76,14 +124,9 @@ def main():
     if args.action == "commands":
         version, entry_points = rust_entry_points(args.bin_dir.resolve())
         groups = upstream_tools(root)
-        upstream = set().union(*groups.values())
-        available = {key for key in entry_points if os.access(args.bin_dir / key, os.X_OK)}
-        print(f"kaldi-rust {version}: {len(available & upstream)}/{len(upstream)} Kaldi command names")
-        for group, names in groups.items():
-            for name in names:
-                print(group, name, "wheel" if name in available else "missing", sep="\t")
-        for name in sorted(available - upstream):
-            print("additional", name, "wheel", sep="\t")
+        available = {key for key in entry_points if (args.bin_dir / key).is_file()
+                     and os.access(args.bin_dir / key, os.X_OK)}
+        print("\n".join(command_report(groups, available, version, args.format, args.missing)))
         return 0
 
     recipes = catalog(root / "egs")

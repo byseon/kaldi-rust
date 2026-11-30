@@ -10,6 +10,7 @@ mod determinize_star;
 mod equal_align;
 mod feat;
 mod feature_archive;
+mod feature_tools;
 mod fmllr;
 mod fst_compile;
 mod fst_print;
@@ -26,6 +27,7 @@ mod lattice_decode;
 mod lattice_determinize;
 mod lattice_eval;
 mod lattice_lm;
+mod lattice_oracle;
 mod lattice_prune;
 mod lattice_rescore;
 mod lda;
@@ -35,17 +37,21 @@ mod matrix;
 mod mllt;
 mod mono;
 mod phone_alignment;
+mod pitch;
+mod posterior_tools;
 mod tdnn;
 mod train_graph;
 mod train_graph_model;
 mod training;
 mod transforms;
+mod transition_io;
 mod tree_build;
 mod tree_cluster;
 mod tree_init;
 mod tree_init_alignment;
 mod tree_questions;
 mod tree_stats;
+mod vector_tools;
 mod viterbi;
 mod wer;
 
@@ -97,9 +103,15 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     tdnn::register(module)?;
     gmm::register(module)?;
+    module.add_function(wrap_pyfunction!(transition_io::copy_tree, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        transition_io::copy_transition_model,
+        module
+    )?)?;
     module.add_class::<gpost::GpostComputer>()?;
     lda::register(module)?;
     module.add_class::<lattice::KaldiLattice>()?;
+    module.add_function(wrap_pyfunction!(lattice_oracle::lattice_oracle, module)?)?;
     module.add_class::<lattice_lm::LatticeTransitions>()?;
     module.add_class::<lattice_lm::ComposeFst>()?;
     lda_training::register(module)?;
@@ -126,6 +138,10 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(training::update_transitions, module)?)?;
     module.add_class::<phone_alignment::TransitionModel>()?;
     feature_archive::register(module)?;
+    feature_tools::register(module)?;
+    vector_tools::register(module)?;
+    posterior_tools::register(module)?;
+    pitch::register(module)?;
     fst_tools::register(module)?;
     fst_validation::register(module)?;
     module.add_function(wrap_pyfunction!(fst_compile::fst_compile, module)?)?;

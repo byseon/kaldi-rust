@@ -89,6 +89,75 @@ impl GmmAccumulators {
         })
     }
 
+    /// Accumulate a Kaldi transition posterior, optionally selecting the numerator
+    /// (positive=true) or absolute denominator mass (positive=false) for MMI.
+    #[pyo3(signature=(model, features, post, positive=None))]
+    fn accumulate_posterior(
+        &mut self,
+        py: Python<'_>,
+        model: &_AlignmentModel,
+        features: &[u8],
+        post: Posterior,
+        positive: Option<bool>,
+    ) -> PyResult<bool> {
+        py.detach(|| {
+            let matrix = codec::decode(features).map_err(invalid)?;
+            if matrix.rows != post.len() {
+                return Ok(false);
+            }
+            if matrix.rows == 0 {
+                return Ok(true);
+            }
+            if matrix.cols != model.models[0].dim()
+                || self.pdfs.len() != model.models.len()
+                || self.transitions.len() != model.transitions.len() + 1
+                || self.pdfs.iter().zip(&model.models).any(|(s, p)| {
+                    s.occupancy.len() != p.num_gaussians()
+                        || s.first_moments[0].len() != matrix.cols
+                })
+            {
+                return Err(invalid("incompatible features, model or accumulator"));
+            }
+            let mut scratch = Vec::new();
+            let mut masses = std::collections::BTreeMap::<usize, f32>::new();
+            for (frame, posterior) in matrix.data.chunks_exact(matrix.cols).zip(post) {
+                masses.clear();
+                for (tid, weight) in posterior {
+                    let id = usize::try_from(tid).map_err(invalid)?;
+                    let pdf = model
+                        .transitions
+                        .get(id.wrapping_sub(1))
+                        .ok_or_else(|| invalid("unknown transition ID"))?
+                        .pdf;
+                    if !weight.is_finite() {
+                        return Err(invalid("nonfinite posterior weight"));
+                    }
+                    if positive.is_some_and(|keep| (weight > 0.) != keep) {
+                        continue;
+                    }
+                    let mass = if positive.is_some() {
+                        weight.abs()
+                    } else {
+                        weight
+                    };
+                    self.transitions[id] += f64::from(mass);
+                    *masses.entry(pdf).or_default() += mass;
+                }
+                for (&id, &mass) in &masses {
+                    scratch.resize(model.models[id].num_gaussians(), 0.);
+                    model.models[id].accumulate_frame(
+                        frame,
+                        mass.into(),
+                        &mut self.pdfs[id],
+                        &mut scratch,
+                    )?;
+                    self.frames += f64::from(mass);
+                }
+            }
+            Ok(true)
+        })
+    }
+
     /// Score with speaker-adapted features and estimate moments in a second
     /// feature space. Each frame can carry several weighted transitions.
     fn accumulate_two_features(
@@ -246,7 +315,58 @@ impl GmmAccumulators {
         Ok(())
     }
 
-    fn bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+    #[pyo3(signature = (binary=true, flags=15))]
+    fn bytes<'py>(
+        &self,
+        py: Python<'py>,
+        binary: bool,
+        flags: u16,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        if flags > 15 {
+            return Err(invalid("invalid GMM update flags"));
+        }
+        let flags = flags | 4 | if flags & 2 != 0 { 1 } else { 0 };
+        if !binary {
+            use std::fmt::Write;
+            let mut text = String::from("[ ");
+            for x in &self.transitions {
+                write!(text, "{x} ").unwrap();
+            }
+            writeln!(text, "]\n<NUMPDFS> {}", self.pdfs.len()).unwrap();
+            let mut total = self.loaded_log_like;
+            for s in &self.pdfs {
+                write!(
+                    text,
+                    "<GMMACCS> <VECSIZE> {} <NUMCOMPONENTS> {} <FLAGS> {flags} <OCCUPANCY> [ ",
+                    s.first_moments[0].len(),
+                    s.occupancy.len()
+                )
+                .unwrap();
+                for x in &s.occupancy {
+                    write!(text, "{} ", *x as f32).unwrap();
+                }
+                text.push_str("]\n");
+                for (flag, tag, rows) in [
+                    (1, "<MEANACCS>", &s.first_moments),
+                    (2, "<DIAGVARACCS>", &s.second_moments),
+                ] {
+                    write!(text, "{tag} [ ").unwrap();
+                    if flags & flag != 0 {
+                        for row in rows {
+                            text.push('\n');
+                            for x in row {
+                                write!(text, "{} ", *x as f32).unwrap();
+                            }
+                        }
+                    }
+                    text.push_str("]\n");
+                }
+                text.push_str("</GMMACCS> ");
+                total += s.total_log_likelihood;
+            }
+            writeln!(text, "<total_like> {total} <total_frames> {}", self.frames).unwrap();
+            return Ok(PyBytes::new(py, text.as_bytes()));
+        }
         let mut out = b"\0BDV ".to_vec();
         put_size(&mut out, self.transitions.len())?;
         for value in &self.transitions {
@@ -262,16 +382,23 @@ impl GmmAccumulators {
             put_size(&mut out, dim)?;
             out.extend(b"<NUMCOMPONENTS> ");
             put_size(&mut out, k)?;
-            out.extend(b"<FLAGS> \xfe\x0f\0<OCCUPANCY> FV ");
+            out.extend(b"<FLAGS> \xfe");
+            out.extend(flags.to_le_bytes());
+            out.extend(b"<OCCUPANCY> FV ");
             put_size(&mut out, k)?;
             for &x in &stats.occupancy {
                 put_float(&mut out, x)?;
             }
-            for (tag, mat) in [
-                (b"<MEANACCS> FM ".as_slice(), &stats.first_moments),
-                (b"<DIAGVARACCS> FM ".as_slice(), &stats.second_moments),
+            for (flag, tag, mat) in [
+                (1, b"<MEANACCS> FM ".as_slice(), &stats.first_moments),
+                (2, b"<DIAGVARACCS> FM ".as_slice(), &stats.second_moments),
             ] {
                 out.extend(tag);
+                if flags & flag == 0 {
+                    put_size(&mut out, 0)?;
+                    put_size(&mut out, 0)?;
+                    continue;
+                }
                 put_size(&mut out, k)?;
                 put_size(&mut out, dim)?;
                 for &x in mat.iter().flatten() {

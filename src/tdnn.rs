@@ -161,6 +161,7 @@ pub(crate) struct ChainTdnn {
     #[pyo3(get)]
     output_name: String,
     layout: raw::Layout,
+    relu_stats: raw::ReluStats,
 }
 
 struct Activations {
@@ -185,6 +186,16 @@ impl FrameSupervision<'_> {
 }
 
 impl ChainTdnn {
+    fn parse_model(bytes: &[u8]) -> PyResult<Self> {
+        if bytes.starts_with(b"\0B") {
+            Self::parse_binary(bytes)
+        } else {
+            let text = std::str::from_utf8(bytes)
+                .map_err(|_| PyValueError::new_err("invalid nnet3 text data"))?;
+            Self::parse(text).map_err(PyValueError::new_err)
+        }
+    }
+
     fn initialize(
         input_dim: usize,
         hidden_dim: usize,
@@ -211,6 +222,7 @@ impl ChainTdnn {
             output: Affine::new(hidden_dim, num_pdfs, &mut rng)?,
             output_name: "output".to_string(),
             layout: raw::Layout::default(),
+            relu_stats: raw::ReluStats::default(),
         })
     }
 
@@ -219,9 +231,15 @@ impl ChainTdnn {
         features: &[Vec<f64>],
         output_rows: Option<&[usize]>,
     ) -> Result<Activations, String> {
-        let frames = output_rows.map_or(features.len(), |rows| rows.len());
-        if frames == 0
-            || features.is_empty()
+        self.check_features(features)?;
+        match output_rows {
+            Some(rows) => self.forward_at(features, rows.iter().copied(), false),
+            None => self.forward_at(features, 0..features.len(), true),
+        }
+    }
+
+    fn check_features(&self, features: &[Vec<f64>]) -> Result<(), String> {
+        if features.is_empty()
             || features
                 .iter()
                 .any(|r| r.len() != self.input_dim || !r.iter().all(|x| x.is_finite()))
@@ -231,18 +249,30 @@ impl ChainTdnn {
                 self.input_dim
             ));
         }
+        Ok(())
+    }
+
+    fn forward_at(
+        &self,
+        features: &[Vec<f64>],
+        centers: impl ExactSizeIterator<Item = usize>,
+        pad_edges: bool,
+    ) -> Result<Activations, String> {
+        let frames = centers.len();
+        if frames == 0 {
+            return Err("expected at least one output frame".into());
+        }
         let width = self.hidden.weights.ncols();
         checked_elements(width, frames)?;
         checked_elements(self.hidden_dim(), frames)?;
         checked_elements(self.num_pdfs(), frames)?;
         let mut spliced = DMatrix::zeros(width, frames);
-        for (t, frame) in spliced.as_mut_slice().chunks_exact_mut(width).enumerate() {
-            let center = output_rows.map_or(t, |rows| rows[t]);
+        for (frame, center) in spliced.as_mut_slice().chunks_exact_mut(width).zip(centers) {
             if center >= features.len() {
                 return Err("output row is outside the input features".into());
             }
             for (block, &offset) in frame.chunks_exact_mut(self.input_dim).zip(&self.offsets) {
-                let source = if output_rows.is_some() {
+                let source = if !pad_edges {
                     center
                         .checked_add_signed(offset as isize)
                         .filter(|&i| i < features.len())
@@ -384,6 +414,64 @@ impl ChainTdnn {
             })
         })
         .map_err(PyValueError::new_err)
+    }
+
+    /// Score a raw network in chunks with Kaldi's frame subsampling and edge padding.
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature=(features, subsampling=1, frames_per_chunk=50, acoustic_scale=1.0, apply_exp=false, priors=None))]
+    fn compute(
+        &self,
+        py: Python<'_>,
+        features: Vec<Vec<f64>>,
+        subsampling: usize,
+        frames_per_chunk: usize,
+        acoustic_scale: f32,
+        apply_exp: bool,
+        priors: Option<Vec<f32>>,
+    ) -> PyResult<Vec<Vec<f32>>> {
+        py.detach(|| {
+            if self.output_name != "output" {
+                return Err("nnet3-compute requires a node named output".into());
+            }
+            if subsampling == 0 || frames_per_chunk == 0 || !acoustic_scale.is_finite() {
+                return Err("expected positive frame counts and a finite acoustic scale".into());
+            }
+            self.check_features(&features)?;
+            let priors = priors.unwrap_or_default();
+            if (!priors.is_empty() && priors.len() != self.num_pdfs())
+                || priors.iter().any(|p| !p.is_finite() || *p < 0.)
+            {
+                return Err("invalid acoustic prior vector".into());
+            }
+            let log_priors: Vec<_> = priors.into_iter().map(f32::ln).collect();
+            let output_frames = features.len().div_ceil(subsampling);
+            let chunk = frames_per_chunk.div_ceil(subsampling);
+            let mut output = Vec::with_capacity(output_frames);
+            for start in (0..output_frames).step_by(chunk) {
+                let end = start.saturating_add(chunk).min(output_frames);
+                let centers = (start..end).map(|i| i * subsampling);
+                let activations = self.forward_at(&features, centers, true)?;
+                for row in activations.scores.column_iter() {
+                    output.push(
+                        row.iter()
+                            .enumerate()
+                            .map(|(pdf, &score)| {
+                                let value = (score as f32
+                                    - log_priors.get(pdf).copied().unwrap_or(0.))
+                                    * acoustic_scale;
+                                if apply_exp {
+                                    value.exp()
+                                } else {
+                                    value
+                                }
+                            })
+                            .collect(),
+                    );
+                }
+            }
+            Ok(output)
+        })
+        .map_err(|e: String| PyValueError::new_err(e))
     }
 
     /// Mean log numerator probability minus log denominator probability per frame.
@@ -567,22 +655,94 @@ impl ChainTdnn {
     fn load(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
         py.detach(|| {
             let bytes = fs::read(path).map_err(crate::python_error)?;
-            if bytes.starts_with(b"\0B") {
-                Self::parse_binary(&bytes)
-            } else {
-                let text = std::str::from_utf8(&bytes)
-                    .map_err(|_| PyValueError::new_err("invalid nnet3 text data"))?;
-                Self::parse(text).map_err(PyValueError::new_err)
-            }
+            Self::parse_model(&bytes)
         })
+    }
+
+    #[staticmethod]
+    fn from_bytes(py: Python<'_>, bytes: &[u8]) -> PyResult<Self> {
+        py.detach(|| Self::parse_model(bytes))
+    }
+
+    fn to_bytes(&self, binary: bool) -> PyResult<Vec<u8>> {
+        let mut data = Vec::new();
+        self.write_raw(&mut data, binary)
+            .map_err(crate::python_error)?;
+        Ok(data)
+    }
+
+    fn _add_model(&mut self, other: &Self, weight: f32) -> PyResult<()> {
+        if !weight.is_finite()
+            || self.hidden.weights.shape() != other.hidden.weights.shape()
+            || self.output.weights.shape() != other.output.weights.shape()
+        {
+            return Err(PyValueError::new_err(
+                "incompatible model dimensions or non-finite weight",
+            ));
+        }
+        for (dst, src) in [
+            (&mut self.hidden, &other.hidden),
+            (&mut self.output, &other.output),
+        ] {
+            for (a, b) in dst
+                .weights
+                .iter_mut()
+                .chain(dst.bias.iter_mut())
+                .zip(src.weights.iter().chain(src.bias.iter()))
+            {
+                *a = f64::from(weight.mul_add(*b as f32, *a as f32));
+            }
+        }
+        self.relu_stats.add(&other.relu_stats, f64::from(weight));
+        Ok(())
+    }
+
+    fn _scale(&mut self, scale: f32) -> PyResult<()> {
+        if !scale.is_finite() {
+            return Err(PyValueError::new_err("scale must be finite"));
+        }
+        for affine in [&mut self.hidden, &mut self.output] {
+            for value in affine.weights.iter_mut().chain(affine.bias.iter_mut()) {
+                *value = f64::from(*value as f32 * scale);
+            }
+        }
+        self.relu_stats.scale(f64::from(scale));
+        Ok(())
+    }
+
+    fn _set_learning_rate(&mut self, value: f32) -> PyResult<()> {
+        if !value.is_finite() || value < 0.0 {
+            return Err(PyValueError::new_err(
+                "expected a finite nonnegative learning rate",
+            ));
+        }
+        self.hidden.learning_rate = f64::from(value);
+        self.output.learning_rate = f64::from(value);
+        Ok(())
+    }
+
+    fn _rename_node(&mut self, old: &str, new: &str) -> PyResult<()> {
+        self.layout
+            .rename_node(&mut self.output_name, old, new)
+            .map_err(PyValueError::new_err)
+    }
+
+    #[pyo3(signature=(priors=None))]
+    fn _info(&self, priors: Option<Vec<f32>>) -> String {
+        self.model_info(priors.as_deref())
     }
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(am::_tdnn_tree_transitions, module)?)?;
+    module.add_function(wrap_pyfunction!(am::_tdnn_read_am, module)?)?;
+    module.add_function(wrap_pyfunction!(am::_tdnn_write_am, module)?)?;
+    module.add_function(wrap_pyfunction!(am::_tdnn_adjust_priors, module)?)?;
     module.add_class::<PyChainGraph>()?;
     module.add_class::<ChainTdnn>()
 }
 
+mod am;
 mod minibatch;
 mod raw;
 

@@ -192,7 +192,7 @@ impl Topology {
         Ok(())
     }
 
-    fn write(&self, out: &mut Output, original_text: &str) -> PyResult<()> {
+    pub(crate) fn write(&self, out: &mut Output, original_text: &str) -> PyResult<()> {
         if !out.binary {
             out.token(original_text.trim());
             return Ok(());

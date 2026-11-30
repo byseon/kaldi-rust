@@ -20,12 +20,25 @@ RUN_SHA256 = "3491a0d176179991288564b6d5a200244294f6ffecb3c6df05d5e6947a1c0312"
 
 def upstream_tools(root):
     groups = {}
+    cmake = root / "CMakeLists.txt"
+    cmake_dirs = set(re.findall(r"add_subdirectory\(src/(\w*bin)\)",
+                                cmake.read_text())) if cmake.is_file() else set()
+    retained = root / "src/.cmake-binary-sources.json"
+    source_names = json.loads(retained.read_text()) if retained.is_file() else {}
     for makefile in sorted((root / "src").glob("*bin/Makefile")):
         rules = makefile.read_text().replace("\\\n", " ")
         names = set()
         for line in re.findall(r"(?m)^\s*BINFILES\s*\+?=\s*(.*)$", rules):
             names.update(word for word in line.split("#")[0].split()
                          if re.fullmatch(r"[a-zA-Z0-9_.-]+", word))
+        # The pinned CMake generator includes non-test .cc sources in executable directories.
+        # Its tfrnnlm directory uses a handwritten CMakeLists and also declares both in Make.
+        directory = makefile.parent
+        if directory.name in cmake_dirs and directory.name != "tfrnnlmbin":
+            files = source_names.get(directory.name)
+            if files is None:
+                files = [p.name for p in directory.glob("*.cc")]
+            names.update(f[:-3] for f in files if not f.endswith("-test.cc") and f != "kenlm.cc")
         if names:
             groups[makefile.parent.name] = sorted(names)
     return groups

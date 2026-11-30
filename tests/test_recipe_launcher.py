@@ -29,6 +29,19 @@ class RecipeLauncherTests(unittest.TestCase):
         return subprocess.run([sys.executable, LAUNCHER, "--kaldi-root", self.root, *args],
                               capture_output=True, text=True)
 
+    def test_inventory_includes_cmake_only_executable_and_excludes_test_sources(self):
+        from tools.run_mini_librispeech import upstream_tools
+        (self.root / "CMakeLists.txt").write_text("add_subdirectory(src/bin)\n")
+        directory = self.root / "src/bin"
+        (directory / "Makefile").write_text("BINFILES = copy-matrix\n")
+        for filename in ("only-cmake.cc", "copy-matrix.cc", "example-test.cc"):
+            (directory / filename).touch()
+        self.assertEqual(upstream_tools(self.root), {"bin": ["copy-matrix", "only-cmake"]})
+        result = self.launcher("commands", "--missing")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("bin\tonly-cmake\tmissing", result.stdout.splitlines())
+        self.assertNotIn("copy-matrix", result.stdout)
+
     def test_alternate_driver_receives_unchanged_arguments_and_returns_status(self):
         self.assertEqual(self.launcher("list").stdout.splitlines(), ["demo/s5"])
         self.assertEqual(self.launcher("list", "demo/s5").stdout.splitlines(), ["run_options.sh"])

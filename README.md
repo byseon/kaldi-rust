@@ -2,28 +2,26 @@
 
 kaldi-rust brings Kaldi speech recognition, training and alignment tools to Python through a compiled Rust wheel. It is intended for people who want to run speech recipes with uv or pip. On CPU, the port trains GMM acoustic models, builds word-search graphs, recognizes speech and produces word and phone intervals. It also provides a basic chain TDNN trainer using lattice-free maximum mutual information (LF-MMI).
 
-Start with the [runnable mini LibriSpeech recipe](egs/mini_librispeech/README.md). The [recipe catalog](docs/recipes.md) describes coverage across the pinned Kaldi tree. The [license guide](docs/licensing.md) explains modification and redistribution terms and the notices included in released artifacts.
+Start with the [runnable mini LibriSpeech recipe](egs/mini_librispeech/README.md). The [command inventory](docs/kaldi-commands.md) lists each missing Kaldi program. The [recipe catalog](docs/recipes.md) describes tested workflows. The [license guide](docs/licensing.md) explains modification and redistribution terms and the notices included in released artifacts.
 
-## Install the development wheel
+## Install with uv
 
-From a checkout, build with a Rust toolchain and install into a fresh Python environment. Select the wheel for the Python version and platform you intend to run.
+From a checkout on Apple Silicon macOS, install the prebuilt wheel in a fresh Python environment.
 
 ```sh
 uv venv --python 3.12
-uv build --wheel
-uv pip install dist/kaldi_rust-0.1.0a4-*.whl
+uv pip install ./dist/kaldi_rust-0.1.0a5-cp310-abi3-macosx_11_0_arm64.whl
 uv run --no-sync compute-mfcc-feats --help
-uv run --no-sync python -m unittest discover -s tests
 ```
 
 For command-line use only, a matching prebuilt wheel can also be installed into uv's isolated tool environment. The following command uses Apple Silicon macOS.
 
 ```sh
-uv tool install --python 3.12 ./dist/kaldi_rust-0.1.0a4-cp310-abi3-macosx_11_0_arm64.whl
+uv tool install --python 3.12 ./dist/kaldi_rust-0.1.0a5-cp310-abi3-macosx_11_0_arm64.whl
 kaldi-rust-train-chain --help
 ```
 
-The wheel contains the Rust extension and Kaldi-style executable entry points. A matching prebuilt wheel installs with uv or pip without a compiler, a Kaldi installation or Conda. The development builds exercised here use Apple Silicon and CPython. Publishing tested wheels on PyPI for multiple operating systems remains a release milestone.
+To rebuild from source, install a Rust toolchain and run `uv build --wheel`. The wheel contains the Rust extension and Kaldi-style executable entry points. A matching prebuilt wheel installs with uv or pip without a compiler, a Kaldi installation or Conda. The development builds exercised here use Apple Silicon and CPython. Publishing tested wheels on PyPI for multiple operating systems remains a release milestone.
 
 ## Train a chain TDNN on CPU
 
@@ -91,7 +89,15 @@ The initial upstream reference is [Kaldi at e02e35f](https://github.com/kaldi-as
 
 ### MFA compatibility
 
-On Apple Silicon macOS with Python 3.12, uv installed the local 0.1.0a4 wheel and the published `montreal-forced-aligner==3.4.4` wheel together. Running `mfa align --help` then exited during import with `ModuleNotFoundError: No module named '_kalpy'`. The Rust package exposes `kaldi_rust`; MFA directly imports the extension packaged with Kalpy. Its GMM alignment worker instantiates Kalpy's `GmmAligner` and the GMM reader expects a transition model and diagonal GMM parameters. Wiring the new TDNN into that workflow would require an alignment backend that consumes TDNN frame scores, a matching transition model and a transcript graph. The trained `final.raw` contains the neural network parameters. [MFA 3.4.4 alignment worker](https://github.com/MontrealCorpusTools/Montreal-Forced-Aligner/blob/v3.4.4/montreal_forced_aligner/alignment/multiprocessing.py#L625) · [Kalpy model reader](https://github.com/MontrealCorpusTools/kalpy/blob/main/kalpy/gmm/utils.py)
+MFA 3.4.4 can now run its corpus workflow with Rust GMM or basic chain TDNN scoring. The `mfa` extra for the Apple Silicon CPython 3.12 wheel installs the Python dependencies. On first use, the project alignment command prepares genuine Kalpy and Pynini bindings from pinned conda-forge archives. This uses uv and does not require a Conda installation. MFA handles tokenization, the pronunciation lexicon, the corpus database and TextGrid export. Rust compiles the fixed-transcript graphs and performs the acoustic alignment.
+
+```sh
+uvx --python 3.12 --from './dist/kaldi_rust-0.1.0a5-cp310-abi3-macosx_11_0_arm64.whl[mfa]' \
+  kaldi-rust-mfa-corpus-align --chain-model /path/to/chain/final.raw \
+  recordings/ english.dict matching-mono.zip textgrids/ --acoustic_scale 1.0
+```
+
+Each recording needs a transcript. The ZIP supplies the transition model, tree and phone IDs used to train the network. Omit `--chain-model` for GMM scoring. See the [MFA installation, model export and verified examples](docs/mfa.md).
 
 ESPnet2 makes Kaldi optional. Joint installation and execution with ESPnet remain a separate integration target. [ESPnet installation](https://github.com/espnet/espnet/blob/master/doc/installation.md)
 

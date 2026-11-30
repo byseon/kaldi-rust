@@ -1,4 +1,4 @@
-mod cepstrum;
+pub(crate) mod cepstrum;
 mod fft;
 
 use crate::kaldi_random::Random;
