@@ -1,0 +1,9 @@
+"""Rust implementations of Kaldi operations."""
+
+from ._native import (
+    AmDiagGmm, DiagGmm, DiagGmmStats, add_deltas, apply_cmvn, compute_mfcc, read_gmm_pdfs,
+    read_matrix, viterbi_align, word_errors, write_gmm_pdfs, write_matrix,
+)
+
+__all__ = ["AmDiagGmm", "DiagGmm", "DiagGmmStats", "add_deltas", "apply_cmvn", "compute_mfcc",
+           "read_gmm_pdfs", "read_matrix", "viterbi_align", "word_errors", "write_gmm_pdfs", "write_matrix"]

@@ -1,21 +1,33 @@
 # kaldi-rust
 
-A Rust port of the [Kaldi speech recognition toolkit](https://github.com/kaldi-asr/kaldi) for developers and linguists who want to install it with uv or pip. The project targets compatibility with Kaldi training, inference, existing models, and command-line recipes. This repository is at its first implementation milestone.
+A Rust port of the [Kaldi speech recognition toolkit](https://github.com/kaldi-asr/kaldi) for developers and linguists who want to install it with uv or pip. The project targets compatibility with Kaldi training, inference, existing models, and command-line recipes. The repository includes the [upstream notices](licenses/Kaldi-COPYING.txt) for algorithms and formats ported from Kaldi.
 
-## Try the first wheel
+## Install the development wheel
 
-The extension reads and writes standalone, uncompressed Kaldi binary matrices in float32 (`FM`) and float64 (`DM`) on little-endian systems. Pass a file path and rectangular rows of numbers. Reading returns a list of rows. Text matrices, compressed matrices, and `ark:` / `scp:` tables are future work.
-
-From a checkout, use a Rust toolchain and uv to build the wheel once, then install it into a Python environment.
+From a checkout, build with a Rust toolchain and install into a fresh Python environment. Select the wheel for the Python version and platform you intend to run.
 
 ```sh
+uv venv --python 3.12
 uv build --wheel
-uv venv
-uv pip install dist/*.whl
+uv pip install dist/kaldi_rust-0.1.0a2-*.whl
+uv run --no-sync compute-mfcc-feats --help
 uv run --no-sync python -m unittest discover -s tests
 ```
 
-The resulting wheel can also be installed directly with `uv pip install /path/to/package.whl` or `python -m pip install /path/to/package.whl` on a matching platform. Only the source build requires a Rust compiler. Published PyPI wheels and a supported platform matrix are release milestones.
+The wheel contains the Rust extension and Kaldi-style executable entry points. A matching prebuilt wheel installs with uv or pip without a compiler, a Kaldi installation or Conda. The development builds exercised here use Apple Silicon and CPython. Publishing tested wheels on PyPI for multiple operating systems remains a release milestone.
+
+## What runs today
+
+The wheel has run the original mini-LibriSpeech recipe through monophone, delta-triphone, LDA+MLLT and speaker-adaptive GMM training on CPU. Monophone, triphone and LDA+MLLT alignments each cover all 1,519 training utterances. The Rust graph tools compile a pronunciation lexicon and ARPA trigram into a word-search HCLG for the wheel's trained models. The acceptance runner guards the Kaldi command names so an installed C++ executable cannot silently supply a missing Rust command. See the [CPU results and reproduction commands](docs/mini-librispeech.md).
+
+| Function | Implemented surface |
+| --- | --- |
+| Feature extraction and storage | MFCCs, compressed and uncompressed binary feature archives, SCP offsets, per-speaker CMVN, normalization and delta features. |
+| Language models and graphs | ARPA backoff grammars, constant ARPA compilation, lexicon disambiguation, transcript-to-HMM training graph compilation HCLG word-search graph construction and FST stochasticity checks. |
+| Acoustic model training | Monophone initialization, phonetic clustering and decision trees, Gaussian mixture splitting, transition and acoustic re-estimation, context-dependent alignment conversion, spliced features, LDA, MLLT and fMLLR. |
+| Alignment and recognition | Transcript-constrained Viterbi alignment, phone CTM intervals, open-vocabulary GMM decoding on HCLG graphs, word lattices, language-model rescoring and word-error scoring. |
+
+The Rust port still needs coverage for online recognition, neural-network training and many other Kaldi commands. The native CPU reference and wheel results are reported separately in the benchmark.
 
 ```python
 from kaldi_rust import read_matrix, write_matrix
@@ -24,8 +36,6 @@ write_matrix("features.mat", [[1.0, 2.0], [3.0, 4.0]])
 features = read_matrix("features.mat")
 write_matrix("features-double.mat", features, double_precision=True)
 ```
-
-On Apple Silicon, this wheel was tested with CPython 3.13 and 3.14. Cross-reading five matrix shapes in each precision with the C++ package `kaldi-native-io` 1.23.2 produced identical values and bytes, including empty matrices. [C++ reference package](https://github.com/csukuangfj/kaldi_native_io)
 
 ## Compatibility milestones
 
@@ -38,7 +48,7 @@ The initial upstream reference is [Kaldi at e02e35f](https://github.com/kaldi-as
 | Remaining toolkit | Inventory the executables and options in the pinned tree. Cover remaining model families, including neural-network and chain training, online and batch decoding, language modeling, speaker workflows, and CPU/GPU behavior. Record unsupported commands and numerical tolerances. |
 | Python and distribution | Test wheels in clean supported environments without system Kaldi, Conda, or a compiler. Exercise MFA's actual Kalpy calls and selected ESPnet recipes. Test joint installation and representative workflows for pinned versions of both applications. |
 
-The long-term installation target is one uv or pip invocation. MFA currently uses the `kalpy` and `_kalpy` interfaces to Kaldi, and ESPnet2 makes Kaldi optional. The current wheel exposes only `kaldi_rust` matrix I/O. [Kalpy](https://github.com/MontrealCorpusTools/kalpy) · [ESPnet installation](https://github.com/espnet/espnet/blob/master/doc/installation.md)
+The long-term installation target is one uv or pip invocation. MFA currently uses the `kalpy` and `_kalpy` interfaces to Kaldi, and ESPnet2 makes Kaldi optional. The current wheel has its own Python interface and CLI. Compatibility with MFA's bindings and joint installation with ESPnet need separate integration tests. [Kalpy](https://github.com/MontrealCorpusTools/kalpy) · [ESPnet installation](https://github.com/espnet/espnet/blob/master/doc/installation.md)
 
 ## Related implementations
 
