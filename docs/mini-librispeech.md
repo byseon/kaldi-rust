@@ -6,7 +6,7 @@ The upstream recipe trains a recognizer on `train-clean-5` and tests it on `dev-
 
 The runner builds a command directory from the installed distribution's entry points. Missing executables declared by upstream fail immediately, including inside shell pipelines. The original Bash, Perl and Python scripts orchestrate the commands. FLAC decodes the audio. The Rust wheel also supplies the OpenFst commands used to build and validate language directories. The upstream Makefiles declare 518 unique Kaldi executables in 20 executable directories. This inventory measures command availability. Individual options, formats and algorithms need their own tests.
 
-Development wheels ran stages 0–7, from dictionary and LM preparation, MFCCs and CMVN through monophone, delta-triphone, LDA+MLLT and speaker-adaptive training. Monophone, triphone, LDA+MLLT and speaker-adapted alignment each covered all 1,519 utterances and 1,909,193 frames. The runner preserved the artifacts between stages when installing a wheel containing the next commands.
+Development wheels ran stages 0–8, from dictionary and LM preparation, MFCCs and CMVN through monophone, delta-triphone, LDA+MLLT and speaker-adaptive training. Monophone, triphone, LDA+MLLT and speaker-adapted alignment each covered all 1,519 utterances and 1,909,193 frames. The incremental run preserved artifacts between stages when installing a wheel containing the next commands. Stage 8 constructed the SAT graph, decoded the full development split with fMLLR, and rescored the lattices. Rust SAT WER was 17.12% (small trigram), 15.35% (medium) and 12.91% (large), with 3,448, 3,092 and 2,599 word errors respectively over 20,138 words.
 
 | Split | Utterances | MFCC frames | Chapter-level speaker IDs |
 | --- | ---: | ---: | ---: |
@@ -29,7 +29,9 @@ Start with the prepared recipe directory `S5` and the downloaded small trigram. 
   --model-dir target/rust-graphs/tri1 --acoustic-model tri1 --output-dir target/rust-tri1
 ```
 
-The Rust-built lexicon was byte-identical to the reference (39,556,198 bytes, SHA-256 `cafea7fe1ebb77e021e943d86d68162170ab4199a0ebf9340f81b9a4ef7790b6`).
+The in-process Rust lexicon builder reads the prepared pronunciation text directly. The uniform-silence lexicon was byte-identical to the reference (39,556,198 bytes, SHA-256 `cafea7fe1ebb77e021e943d86d68162170ab4199a0ebf9340f81b9a4ef7790b6`).
+
+The stage-7 silence-probability lexicon also matched a fresh reference compilation byte-for-byte (48,642,610 bytes). Pass `--word-dependent` to rebuild this dictionary.
 
 The in-process Rust API `kaldi_rust.build_hclg` takes the two binary FSTs, tree, acoustic model and phone disambiguation IDs. It builds a static ConstFst without invoking the recipe or any external FST programs. See the [Python example](../README.md#what-runs-today).
 
@@ -39,6 +41,14 @@ The in-process Rust API `kaldi_rust.build_hclg` takes the two binary FSTs, tree,
 | Delta triphone | 486,108,617 bytes | 6,155 / 20,138 (30.56%) | 6,155 / 20,138 (30.56%) | 1,089 / 1,089 |
 
 All four runs used the same Rust decoder, features and fixed search settings (beam 10, acoustic scale 0.1). Each completed all 730,948 frames, with zero partial tracebacks. The final HCLG files have different hashes from the upstream files. In an exhaustive comparison of the preceding lexical-language graph (LG), all 1,876,241 reachable states, 4,849,156 arcs and 122,040 final states matched under renumbering, including every arc and final weight. The approximate-subset tie order during determinization mattered: an earlier build gave the same triphone WER but changed one utterance's transcription.
+
+### What agreement with Kaldi establishes
+
+The 1,089 development utterances were used to investigate a decoding difference. Their transcript agreement is a regression test. A static graph is built before processing any recordings. Rust implements the approximate-subset lookup of the pinned macOS Kaldi build. It uses the graph alone and runs independently of C++. A different C++ standard library can visit nearly equal subsets in a different order.
+
+On a four-state test graph, two paths with unit weight emit the same word. When epsilon transitions rejoin, upstream Kaldi propagates one contribution twice. Its determinized graph has total mass 3 for that word, while enumerating the input paths yields 2. Rust reproduces the upstream result. Across 256 generated acyclic graphs and two kinds of weight arithmetic, the Rust and C++ path weights matched on all 512 comparisons. Both differed from independently summing input paths on 24 of the 256 log-weight graphs. [Graph tests](../tests/test_determinize_semantics.py)
+
+For an unseen-audio graph comparison we froze the triphone model, both search graphs and the decoder before running all 2,620 recordings from the 40 speakers in LibriSpeech test-clean. The speakers and recordings had zero overlap with train-clean-5 and dev-clean-2. With the Rust feature extractor and decoder held fixed, the two graphs produced identical word IDs and transition IDs for all 2,620 recordings and 1,940,626 frames. Both had 15,373 word errors over 52,576 reference words and used partial traceback on 69 recordings. This comparison isolates graph construction. [OpenSLR 12](https://www.openslr.org/12/) · [Verification script](../tools/check_unseen_audio.py)
 
 ## Comparisons using reference artifacts
 
@@ -54,6 +64,16 @@ All four runs used the same Rust decoder, features and fixed search settings (be
 | Forced alignment | Same monophone model, five compiled graph archives, and native compressed MFCC and CMVN tables. Rust applied CMVN, added deltas, boosted silence and aligned all 500 utterances. | All 414,791 frame-level transition IDs matched the C++ aligner. Maximum difference in the printed utterance scores was 0.02. |
 | Phone timestamps | Native SAT alignments from all 1,519 training utterances | Rust emitted 197,201 phone CTM records. IDs, start times and durations matched C++ byte for byte. This tests conversion of the same alignments. Human boundary accuracy requires independent annotations. |
 
+Using the Rust-trained speaker-adapted model and its forced alignments, the upstream `steps/get_train_ctm.sh` recipe produced **52,766 word intervals** for 1,519 training utterances. `ali-to-phones --ctm-output=true` produced **196,945 phone intervals** for the same utterances. The native and Rust pipelines, given those same inputs, produced byte-identical CTM files. Intervals are measured from the beginning of each utterance on the model's 10 ms frame grid. These English alignments measure implementation parity; human-annotated boundaries are needed to measure timestamp error.
+
+```sh
+# Run from egs/mini_librispeech/s5 with the wheel's commands on PATH.
+steps/get_train_ctm.sh --cmd run.pl data/train_clean_5 data/lang \
+  exp/tri3b_ali_train_clean_5 exp/word-times
+ali-to-phones --ctm-output=true exp/tri3b_ali_train_clean_5/final.mdl \
+  'ark:gunzip -c exp/tri3b_ali_train_clean_5/ali.*.gz |' exp/phone-times.ctm
+```
+
 ## Reproduce
 
 Use the source tree at `e02e35f0254bb033fab73d1df99fc34123e31d56`. The runner checks the upstream `run.sh` SHA-256 before it prepares a new work directory. Set `UPSTREAM` to that source tree, `CORPUS` to the writable OpenSLR download cache and `NATIVE_BIN` to a reference binary directory for C++ comparisons. The cache is shared across runs. The full LM and intermediate graphs require several GiB.
@@ -61,7 +81,7 @@ Use the source tree at `e02e35f0254bb033fab73d1df99fc34123e31d56`. The runner ch
 ```sh
 uv build --wheel
 uv venv
-uv pip install dist/kaldi_rust-0.1.0a2-*.whl
+uv pip install dist/kaldi_rust-0.1.0a3-*.whl
 .venv/bin/python tools/run_mini_librispeech.py --backend rust \
   --kaldi-root "$UPSTREAM" --bin-dir .venv/bin --data "$CORPUS" \
   --work-dir target/mini-rust --stop-stage 8 --max-jobs 2

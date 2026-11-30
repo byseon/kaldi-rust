@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "kaldi-rust"
 dynamic = ["version"]
-description = "Experimental Rust implementation of selected Kaldi functionality for Python"
+description = "Rust implementations of Kaldi speech recognition training, decoding and alignment tools"
 readme = "README.md"
 license-files = ["licenses/*.txt"]
 requires-python = ">=3.10"
@@ -16,6 +16,7 @@ classifiers = [
 ]
 
 [project.scripts]
+nbest-to-ctm = "kaldi_rust.pronunciation_cli:nbest_to_ctm"
 fstinfo = "kaldi_rust.fst_validation_cli:fstinfo"
 fstcompose = "kaldi_rust.fst_validation_cli:fstcompose"
 fstrmepsilon = "kaldi_rust.fst_validation_cli:fstrmepsilon"

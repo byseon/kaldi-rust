@@ -177,3 +177,38 @@ def nbest_to_prons():
                 begin += len(ids)
             done += 1
     return 0 if done else 1
+
+
+def nbest_to_ctm():
+    from .lattice_cli import iter_lattices
+    from .phone_cli import _float32
+
+    p = argparse.ArgumentParser(prog="nbest-to-ctm", allow_abbrev=False)
+    p.add_argument("--print-silence", choices=("true", "false"), default="false")
+    p.add_argument("--frame-shift", type=float, default=0.01)
+    p.add_argument("--precision", type=int, default=2)
+    p.add_argument("lattices")
+    p.add_argument("ctm")
+    args = p.parse_args()
+    shift = _float32(args.frame_shift)
+    if not math.isfinite(shift) or shift <= 0 or args.precision < 0:
+        p.error("expected positive finite frame shift and nonnegative precision")
+    # The upstream comparison promotes the f32 frame shift to double.
+    precision = max(args.precision, 4 if shift < .001 else 3 if shift < .01 else args.precision)
+    done = 0
+    with _output(args.ctm) as ctm:
+        for key, lattice in iter_lattices(args.lattices):
+            if not lattice.compact:
+                lattice = _native.lattice_rescale(lattice, [1., 0., 0., 1.], 0., True)
+            try:
+                intervals = lattice.word_intervals()
+            except ValueError as exc:
+                print(f"nbest-to-ctm: {key}: {exc}", file=sys.stderr)
+                continue
+            for word, start, size in intervals:
+                if word or args.print_silence == "true":
+                    begin = _float32(shift * start)
+                    duration = _float32(shift * size)
+                    ctm.write(f"{key} 1 {begin:.{precision}f} {duration:.{precision}f} {word}\n".encode())
+            done += 1
+    return 0 if done else 1

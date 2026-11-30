@@ -1,8 +1,8 @@
 [package]
 name = "kaldi-rust"
-version = "0.1.0-alpha.2"
+version = "0.1.0-alpha.3"
 edition = "2021"
-description = "Experimental Rust implementation of selected Kaldi functionality for Python"
+description = "Rust implementations of Kaldi speech recognition training, decoding and alignment tools"
 readme = "README.md"
 
 [lib]

@@ -28,9 +28,9 @@ def keyed_file(path):
     return values
 
 
-def digest(path):
+def digest(path, algorithm="sha256"):
     with path.open("rb") as stream:
-        sha = hashlib.sha256()
+        sha = hashlib.new(algorithm)
         for chunk in iter(lambda: stream.read(1 << 20), b""):
             sha.update(chunk)
     return sha.hexdigest()

@@ -149,6 +149,30 @@ impl KaldiLattice {
 
 #[pymethods]
 impl KaldiLattice {
+    /// Return (word ID, start frame, duration in frames) on a word-aligned
+    /// linear CompactLattice. Epsilon arcs carry optional silence duration.
+    fn word_intervals(&self) -> PyResult<Vec<(u32, usize, usize)>> {
+        if !self.compact {
+            return Err(invalid("expected a compact lattice"));
+        }
+        let mut result = Vec::new();
+        let mut state = self.start;
+        let mut frame = 0;
+        for _ in 0..self.states.len() {
+            let (final_weight, arcs) = &self.states[state];
+            match (final_weight, &arcs[..]) {
+                (Some(_), []) => return Ok(result),
+                (None, [(next, word, _, _, ids)]) => {
+                    result.push((*word, frame, ids.len()));
+                    frame += ids.len();
+                    state = *next;
+                }
+                _ => return Err(invalid("expected a single-path word-aligned lattice")),
+            }
+        }
+        Err(invalid("cycle in a word-aligned lattice"))
+    }
+
     #[pyo3(signature=(beam=6.,acoustic_scale=1.,delta=0.0009765625,max_memory=50000000))]
     fn determinize(
         &self,

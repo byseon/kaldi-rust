@@ -27,6 +27,7 @@ mod lattice_prune;
 mod lattice_rescore;
 mod lda;
 mod lda_training;
+mod lexicon_fst;
 mod matrix;
 mod mllt;
 mod mono;
@@ -117,6 +118,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(fst_print::fst_project, module)?)?;
     graph_tools::register(module)?;
     module.add_function(wrap_pyfunction!(hclg::build_hclg, module)?)?;
+    module.add_function(wrap_pyfunction!(lexicon_fst::build_lexicon_fst, module)?)?;
     determinize_star::register(module)?;
     train_graph::hmm_graph_tools::register(module)?;
     module.add_function(wrap_pyfunction!(lattice_eval::lattice_rescale, module)?)?;

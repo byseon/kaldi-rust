@@ -44,7 +44,7 @@ pub(crate) struct Symbols {
 }
 
 impl Symbols {
-    pub(crate) fn load(path: &str) -> PyResult<Self> {
+    pub(crate) fn load(path: impl AsRef<Path>) -> PyResult<Self> {
         let mut symbols = Self::default();
         let mut seen_ids = HashSet::new();
         let file = BufReader::new(File::open(path)?);

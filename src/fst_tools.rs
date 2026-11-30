@@ -172,7 +172,7 @@ fn symbol_set(labels: &[i32]) -> PyResult<HashSet<Label>> {
 }
 
 #[pyfunction]
-fn fst_add_self_loops(
+pub(crate) fn fst_add_self_loops(
     py: Python<'_>,
     data: &[u8],
     input_labels: Vec<i32>,

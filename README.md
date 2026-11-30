@@ -9,7 +9,7 @@ From a checkout, build with a Rust toolchain and install into a fresh Python env
 ```sh
 uv venv --python 3.12
 uv build --wheel
-uv pip install dist/kaldi_rust-0.1.0a2-*.whl
+uv pip install dist/kaldi_rust-0.1.0a3-*.whl
 uv run --no-sync compute-mfcc-feats --help
 uv run --no-sync python -m unittest discover -s tests
 ```
@@ -25,7 +25,7 @@ The wheel has run the original mini-LibriSpeech recipe through monophone, delta-
 | Feature extraction and storage | MFCCs, compressed and uncompressed binary feature archives, SCP offsets, per-speaker CMVN, normalization and delta features. |
 | Language models and graphs | ARPA backoff grammars, constant ARPA compilation, lexicon disambiguation, transcript-to-HMM training graph compilation HCLG word-search graph construction and FST stochasticity checks. |
 | Acoustic model training | Monophone initialization, phonetic clustering and decision trees, Gaussian mixture splitting, transition and acoustic re-estimation, context-dependent alignment conversion, spliced features, LDA, MLLT and fMLLR. |
-| Alignment and recognition | Transcript-constrained Viterbi alignment, phone CTM intervals, open-vocabulary GMM decoding on HCLG graphs, word lattices, language-model rescoring and word-error scoring. |
+| Alignment and recognition | Transcript-constrained Viterbi alignment, word and phone CTM intervals, open-vocabulary GMM decoding on HCLG graphs, word lattices, language-model rescoring and word-error scoring. |
 
 The Rust port still needs coverage for online recognition, neural-network training and many other Kaldi commands. The native CPU reference and wheel results are reported separately in the benchmark.
 
@@ -47,7 +47,7 @@ graph = build_hclg(
 Path("HCLG.fst").write_bytes(graph)
 ```
 
-Across 1,089 held-out utterances, the Rust-built graphs reproduced every transcription obtained with upstream-built graphs for both a Rust-trained monophone model (50.06% WER) and delta-triphone model (30.56% WER).
+On the 1,089 development utterances used to diagnose graph compatibility, the Rust-built graphs reproduced every transcription obtained with upstream-built graphs for both a Rust-trained monophone model (50.06% WER) and delta-triphone model (30.56% WER).
 
 ## Compatibility milestones
 
