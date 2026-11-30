@@ -89,7 +89,11 @@ The initial upstream reference is [Kaldi at e02e35f](https://github.com/kaldi-as
 | Remaining toolkit | Inventory the executables and options in the pinned tree. Cover remaining model families, including additional nnet3 architectures and full upstream chain training, online and batch decoding, language modeling, speaker workflows, and CPU/GPU behavior. Record unsupported commands and numerical tolerances. |
 | Python and distribution | Test wheels in clean supported environments without system Kaldi, Conda, or a compiler. Exercise MFA's actual Kalpy calls and selected ESPnet recipes. Test joint installation and representative workflows for pinned versions of both applications. |
 
-The long-term installation target is one uv or pip invocation. MFA currently uses the `kalpy` and `_kalpy` interfaces to Kaldi, and ESPnet2 makes Kaldi optional. The current wheel has its own Python interface and CLI. Compatibility with MFA's bindings and joint installation with ESPnet need separate integration tests. [Kalpy](https://github.com/MontrealCorpusTools/kalpy) · [ESPnet installation](https://github.com/espnet/espnet/blob/master/doc/installation.md)
+### MFA compatibility
+
+On Apple Silicon macOS with Python 3.12, uv installed the local 0.1.0a4 wheel and the published `montreal-forced-aligner==3.4.4` wheel together. Running `mfa align --help` then exited during import with `ModuleNotFoundError: No module named '_kalpy'`. The Rust package exposes `kaldi_rust`; MFA directly imports the extension packaged with Kalpy. Its GMM alignment worker instantiates Kalpy's `GmmAligner` and the GMM reader expects a transition model and diagonal GMM parameters. Wiring the new TDNN into that workflow would require an alignment backend that consumes TDNN frame scores, a matching transition model and a transcript graph. The trained `final.raw` contains the neural network parameters. [MFA 3.4.4 alignment worker](https://github.com/MontrealCorpusTools/Montreal-Forced-Aligner/blob/v3.4.4/montreal_forced_aligner/alignment/multiprocessing.py#L625) · [Kalpy model reader](https://github.com/MontrealCorpusTools/kalpy/blob/main/kalpy/gmm/utils.py)
+
+ESPnet2 makes Kaldi optional. Joint installation and execution with ESPnet remain a separate integration target. [ESPnet installation](https://github.com/espnet/espnet/blob/master/doc/installation.md)
 
 ## Related implementations
 
