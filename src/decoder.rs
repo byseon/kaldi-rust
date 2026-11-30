@@ -1,11 +1,12 @@
 //! Sparse, frame-synchronous 1-best search over a fixed Kaldi HCLG.
 use crate::feature_archive::codec::{decode, Matrix};
-use crate::gmm::{BinaryModel, DiagGmm};
+use crate::gmm::{BinaryModel, DecoderFrame, DiagGmm};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use rustfst::prelude::*;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn invalid(e: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(e.to_string())
@@ -34,13 +35,60 @@ struct Token {
     eps_steps: usize,
 }
 
-#[derive(Default)]
 struct Tokens {
     by_state: HashMap<StateId, usize>,
     entries: Vec<(StateId, Token)>,
+    bucket_count: usize,
+    last_in_bucket: HashMap<usize, usize>,
+    links: Vec<usize>,
+    tail: usize,
 }
 
 impl Tokens {
+    const END: usize = usize::MAX;
+
+    fn new(bucket_count: usize) -> Self {
+        Self {
+            by_state: HashMap::new(),
+            entries: Vec::new(),
+            bucket_count,
+            last_in_bucket: HashMap::new(),
+            links: Vec::new(),
+            tail: Self::END,
+        }
+    }
+
+    // Kaldi's HashList appends a new bucket to the list and inserts a
+    // colliding state immediately after the previous tail of that bucket.
+    fn insert(&mut self, state: StateId, token: Token) -> usize {
+        let index = self.entries.len();
+        let previous = self
+            .last_in_bucket
+            .insert(state as usize % self.bucket_count, index)
+            .unwrap_or(self.tail);
+        let next = if previous == Self::END {
+            Self::END
+        } else {
+            self.links[previous]
+        };
+        if previous != Self::END {
+            self.links[previous] = index;
+        }
+        if next == Self::END {
+            self.tail = index;
+        }
+        self.links.push(next);
+        self.entries.push((state, token));
+        self.by_state.insert(state, index);
+        index
+    }
+
+    fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors((!self.entries.is_empty()).then_some(0), |&i| {
+            (self.links[i] != Self::END).then_some(self.links[i])
+        })
+    }
+
     fn offer(&mut self, tr: &Tr<TropicalWeight>, cost: f64, parent: &Token) -> Option<usize> {
         let index = self.by_state.get(&tr.nextstate).copied();
         if index.is_some_and(|i| self.entries[i].1.cost <= cost) {
@@ -64,12 +112,7 @@ impl Tokens {
                 self.entries[i].1 = token;
                 Some(i)
             }
-            None => {
-                let i = self.entries.len();
-                self.by_state.insert(tr.nextstate, i);
-                self.entries.push((tr.nextstate, token));
-                Some(i)
-            }
+            None => Some(self.insert(tr.nextstate, token)),
         }
     }
 
@@ -78,7 +121,7 @@ impl Tokens {
         graph: &F,
         cutoff: f64,
     ) -> PyResult<()> {
-        let mut pending: Vec<_> = (0..self.entries.len()).collect();
+        let mut pending: Vec<_> = self.indices().collect();
         while let Some(index) = pending.pop() {
             let (state, token) = &self.entries[index];
             if token.cost > cutoff {
@@ -154,6 +197,8 @@ pub(crate) struct _GmmDecoder {
     pub(crate) transition_pdfs: Vec<usize>,
     pub(crate) phone_starts: Vec<u32>,
     pub(crate) graph: Graph,
+    // FasterDecoder retains its grown table across utterances on a stream.
+    faster_buckets: AtomicUsize,
 }
 
 impl _GmmDecoder {
@@ -162,6 +207,7 @@ impl _GmmDecoder {
         graph: &F,
         features: Matrix,
         options: &SearchOptions,
+        hash_ratio: f32,
     ) -> PyResult<Option<BestPath>> {
         if features.rows == 0 {
             return Ok(None);
@@ -169,22 +215,23 @@ impl _GmmDecoder {
         let Some(start) = graph.start() else {
             return Ok(None);
         };
-        let mut active = Tokens::default();
-        active.by_state.insert(start, 0);
-        active.entries.push((
+        let mut bucket_count = self.faster_buckets.load(Ordering::Relaxed);
+        let mut active = Tokens::new(bucket_count);
+        active.insert(
             start,
             Token {
                 cost: 0.0,
                 trace: None,
                 eps_steps: 0,
             },
-        ));
-        active.epsilon_closure(graph, f64::INFINITY)?;
+        );
+        active.epsilon_closure(graph, f64::from(f32::MAX))?;
         let mut score_cache = vec![f32::NAN; self.pdfs.len()];
+        let mut decoder_frame = DecoderFrame::default();
         let mut scratch = Vec::new();
         let mut costs = Vec::new();
         for frame in features.data.chunks_exact(features.cols) {
-            self.pdfs[0].validate_frame(frame)?;
+            decoder_frame.set(frame)?;
             score_cache.fill(f32::NAN);
             let mut acoustic = |label: Label| -> PyResult<f64> {
                 let &pdf = self
@@ -193,21 +240,24 @@ impl _GmmDecoder {
                     .ok_or_else(|| invalid("graph transition ID outside acoustic model"))?;
                 if score_cache[pdf].is_nan() {
                     score_cache[pdf] = -options.acoustic_scale
-                        * self.pdfs[pdf].score_frame(frame, &mut scratch)? as f32;
+                        * self.pdfs[pdf].decoder_score(&decoder_frame, &mut scratch, -1.)?;
                 }
                 Ok(f64::from(score_cache[pdf]))
             };
 
             let Some((state, best)) = active
-                .entries
-                .iter()
+                .indices()
+                .map(|i| &active.entries[i])
                 .min_by(|a, b| a.1.cost.total_cmp(&b.1.cost))
             else {
                 return Ok(None);
             };
             costs.clear();
-            costs.extend(active.entries.iter().map(|(_, t)| t.cost));
+            // FasterDecoder ranks BaseFloat copies for the active limits and
+            // keeps the winning token's original double cost for the beam.
+            costs.extend(active.entries.iter().map(|(_, t)| f64::from(t.cost as f32)));
             let (cutoff, beam) = options.cutoffs(&mut costs, best.cost);
+            let beam = f64::from(beam as f32);
             let mut next_cutoff = f64::INFINITY;
             for arc in graph
                 .get_trs(*state)
@@ -219,8 +269,9 @@ impl _GmmDecoder {
                 let cost = best.cost + f64::from(*arc.weight.value()) + acoustic(arc.ilabel)?;
                 next_cutoff = next_cutoff.min(cost + beam);
             }
-            let mut next = Tokens::default();
-            for (state, token) in active.entries.iter().rev() {
+            bucket_count = bucket_count.max((active.entries.len() as f32 * hash_ratio) as usize);
+            let mut next = Tokens::new(bucket_count);
+            for (state, token) in active.indices().map(|i| &active.entries[i]) {
                 if token.cost >= cutoff {
                     continue;
                 }
@@ -244,7 +295,9 @@ impl _GmmDecoder {
 
         let mut best_final = None;
         let mut best_partial = None;
-        for (state, token) in &active.entries {
+        self.faster_buckets
+            .fetch_max(bucket_count, Ordering::Relaxed);
+        for (state, token) in active.indices().map(|i| &active.entries[i]) {
             if best_partial.is_none_or(|(cost, _)| token.cost < cost) {
                 best_partial = Some((token.cost, token));
             }
@@ -316,6 +369,7 @@ impl _GmmDecoder {
                 transition_pdfs,
                 phone_starts,
                 graph,
+                faster_buckets: AtomicUsize::new(1000),
             })
         })
     }
@@ -349,16 +403,18 @@ impl _GmmDecoder {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature=(features, acoustic_scale, beam, min_active, max_active, beam_delta, allow_partial, hash_ratio=2.0))]
     fn decode(
         &self,
         py: Python<'_>,
         features: &[u8],
         acoustic_scale: f32,
-        beam: f64,
+        beam: f32,
         min_active: usize,
         max_active: usize,
-        beam_delta: f64,
+        beam_delta: f32,
         allow_partial: bool,
+        hash_ratio: f32,
     ) -> PyResult<Option<BestPath>> {
         if !acoustic_scale.is_finite()
             || acoustic_scale < 0.
@@ -366,26 +422,28 @@ impl _GmmDecoder {
             || beam <= 0.
             || !beam_delta.is_finite()
             || beam_delta < 0.
+            || !hash_ratio.is_finite()
+            || hash_ratio < 1.
             || max_active <= 1
             || max_active <= min_active
         {
             return Err(invalid(
-                "invalid acoustic scale, beam, or active-state limits",
+                "invalid acoustic scale, beam, hash ratio, or active-state limits",
             ));
         }
         py.detach(|| {
             let matrix = decode(features).map_err(invalid)?;
             let options = SearchOptions {
-                beam,
+                beam: f64::from(beam),
                 min_active,
                 max_active,
-                beam_delta,
+                beam_delta: f64::from(beam_delta),
                 acoustic_scale,
                 allow_partial,
             };
             match &self.graph {
-                Graph::Vector(g) => self.search(g, matrix, &options),
-                Graph::Const(g) => self.search(g, matrix, &options),
+                Graph::Vector(g) => self.search(g, matrix, &options, hash_ratio),
+                Graph::Const(g) => self.search(g, matrix, &options, hash_ratio),
             }
         })
     }

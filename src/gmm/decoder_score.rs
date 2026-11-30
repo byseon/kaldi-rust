@@ -1,0 +1,139 @@
+//! Kaldi DecodableAmDiagGmmUnmapped scores, using the float operations in the
+//! acoustic-model reader, two SGEMVs, and VectorBase<float>::LogSumExp.
+use super::{DiagGmm, Gaussian};
+use pyo3::{exceptions::PyValueError, prelude::*};
+
+#[derive(Default)]
+pub(crate) struct DecoderFrame {
+    values: Vec<f32>,
+    squares: Vec<f32>,
+}
+
+impl DecoderFrame {
+    pub(crate) fn set(&mut self, values: &[f64]) -> PyResult<()> {
+        self.values.clear();
+        self.squares.clear();
+        // Kaldi calls VectorBase<float>::Pow with a run-time exponent. Darwin
+        // powf(x, 2) differs by an ulp from x*x for some inputs. Preserve the
+        // library operation instead of letting LLVM fold a literal exponent.
+        let power = std::hint::black_box(2.0_f32);
+        for &value in values {
+            let x = value as f32;
+            if !x.is_finite() {
+                return Err(PyValueError::new_err("expected finite float32 features"));
+            }
+            self.values.push(x);
+            self.squares.push(x.powf(power));
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct NaturalGaussian {
+    linear: Vec<f32>,
+    precision: Vec<f32>,
+    constant: f32,
+}
+
+impl NaturalGaussian {
+    fn from_gaussian(g: &Gaussian) -> Self {
+        let mut linear = Vec::with_capacity(g.mean.len());
+        let mut precision = Vec::with_capacity(g.mean.len());
+        let offset = (-0.5 * std::f64::consts::TAU.ln() * g.mean.len() as f64) as f32;
+        let mut constant = (g.weight as f32).ln() + offset;
+        for (&m, &v) in g.mean.iter().zip(&g.variance) {
+            // A Kaldi model stores these two natural parameters directly.
+            // Reversing the f64 moment conversion recovers its f32 values.
+            let p = v.recip() as f32;
+            let h = (m / v) as f32;
+            linear.push(h);
+            precision.push(p);
+            let h = f64::from(h);
+            let term = 0.5 * f64::from(p.ln()) - 0.5 * h * h / f64::from(p);
+            constant = (f64::from(constant) + term) as f32;
+        }
+        Self {
+            linear,
+            precision,
+            constant,
+        }
+    }
+}
+
+// Four SIMD vectors of four accumulators process each 32-float block in the
+// reference arm64 OpenBLAS SGEMV transpose kernel. Row-major no-transpose
+// CBLAS dispatches to this kernel. Keep its reduction order explicit in Rust
+// so the result also has deterministic rounding away from that BLAS build.
+fn dot(x: &[f32], y: &[f32]) -> f32 {
+    let mut lanes = [0f32; 16];
+    let blocks = x.len() / 32 * 32;
+    for (a, b) in x[..blocks]
+        .chunks_exact(16)
+        .zip(y[..blocks].chunks_exact(16))
+    {
+        for i in 0..16 {
+            lanes[i] = a[i].mul_add(b[i], lanes[i]);
+        }
+    }
+    let mut partial = [0f32; 8];
+    for i in 0..8 {
+        partial[i] = lanes[i] + lanes[i + 8];
+    }
+    let tail = x.len() / 8 * 8;
+    for (a, b) in x[blocks..tail]
+        .chunks_exact(8)
+        .zip(y[blocks..tail].chunks_exact(8))
+    {
+        for i in 0..8 {
+            partial[i] = a[i].mul_add(b[i], partial[i]);
+        }
+    }
+    let even = (partial[0] + partial[2]) + (partial[4] + partial[6]);
+    let odd = (partial[1] + partial[3]) + (partial[5] + partial[7]);
+    let mut sum = even + odd;
+    for (&a, &b) in x[tail..].iter().zip(&y[tail..]) {
+        sum = a.mul_add(b, sum);
+    }
+    sum
+}
+
+impl DiagGmm {
+    pub(crate) fn decoder_score(
+        &self,
+        frame: &DecoderFrame,
+        scores: &mut Vec<f32>,
+        prune: f32,
+    ) -> PyResult<f32> {
+        if frame.values.len() != self.dim() {
+            return Err(PyValueError::new_err("feature and model dimensions differ"));
+        }
+        let gaussian = self.decoder_parameters.get_or_init(|| {
+            self.components
+                .iter()
+                .map(NaturalGaussian::from_gaussian)
+                .collect()
+        });
+        scores.clear();
+        let mut best = f32::NEG_INFINITY;
+        for g in gaussian {
+            let mean_term = g.constant + dot(&g.linear, &frame.values);
+            let score = (-0.5f32).mul_add(dot(&g.precision, &frame.squares), mean_term);
+            best = best.max(score);
+            scores.push(score);
+        }
+        let mut cutoff = best + f32::EPSILON.ln();
+        if prune > 0. {
+            cutoff = cutoff.max(best - prune);
+        }
+        let mass: f64 = scores
+            .iter()
+            .filter(|&&s| s >= cutoff)
+            .map(|&s| f64::from((s - best).exp()))
+            .sum();
+        let score = (f64::from(best) + mass.ln()) as f32;
+        if !score.is_finite() {
+            return Err(PyValueError::new_err("invalid decoder log likelihood"));
+        }
+        Ok(score)
+    }
+}

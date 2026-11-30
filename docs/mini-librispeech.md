@@ -1,12 +1,14 @@
 # mini-LibriSpeech CPU verification
 
-The upstream recipe trains a recognizer on `train-clean-5` and tests it on `dev-clean-2`. Training starts with the shortest 500 utterances for monophones and then uses the full training split for context-dependent models. Testing uses 1,089 utterances with 20,138 reference words. All measurements here use the English mini-LibriSpeech corpus. [Pinned recipe](https://github.com/kaldi-asr/kaldi/blob/e02e35f0254bb033fab73d1df99fc34123e31d56/egs/mini_librispeech/s5/run.sh) · [OpenSLR 31 audio](https://www.openslr.org/31/) · [OpenSLR 11 language resources](https://www.openslr.org/11/)
+The upstream recipe trains a recognizer on `train-clean-5` and tests it on `dev-clean-2`. Training starts with the shortest 500 utterances for monophones and then uses the full training split for context-dependent models. Testing uses 1,089 utterances with 20,138 reference words. Additional fixed-model inference comparisons use the full English LibriSpeech test-clean and test-other splits. [Pinned recipe](https://github.com/kaldi-asr/kaldi/blob/e02e35f0254bb033fab73d1df99fc34123e31d56/egs/mini_librispeech/s5/run.sh) · [OpenSLR 31 audio](https://www.openslr.org/31/) · [OpenSLR 11 language resources](https://www.openslr.org/11/)
 
 ## Wheel-only execution
 
 The runner builds a command directory from the installed distribution's entry points. Missing executables declared by upstream fail immediately, including inside shell pipelines. The original Bash, Perl and Python scripts orchestrate the commands. FLAC decodes the audio. The Rust wheel also supplies the OpenFst commands used to build and validate language directories. The upstream Makefiles declare 518 unique Kaldi executables in 20 executable directories. This inventory measures command availability. Individual options, formats and algorithms need their own tests.
 
 Development wheels ran stages 0–8, from dictionary and LM preparation, MFCCs and CMVN through monophone, delta-triphone, LDA+MLLT and speaker-adaptive training. Monophone, triphone, LDA+MLLT and speaker-adapted alignment each covered all 1,519 utterances and 1,909,193 frames. The incremental run preserved artifacts between stages when installing a wheel containing the next commands. Stage 8 constructed the SAT graph, decoded the full development split with fMLLR, and rescored the lattices. Rust SAT WER was 17.12% (small trigram), 15.35% (medium) and 12.91% (large), with 3,448, 3,092 and 2,599 word errors respectively over 20,138 words.
+
+A fresh run of stages 0–8 using the same 0.1.0a2 wheel throughout exited successfully. Each Kaldi and OpenFst command used by the recipe was supplied by the wheel. The four training alignments each covered all 1,519 utterances. On the development set this run scored 17.25% (3,474 errors) with the small trigram, 15.82% (3,186) with the medium trigram and 12.97% (2,612) with the large trigram. These scores come from training and evaluating the models in that run. The fixed-model waveform comparisons below reuse one identical acoustic model across implementations.
 
 | Split | Utterances | MFCC frames | Chapter-level speaker IDs |
 | --- | ---: | ---: | ---: |
@@ -50,11 +52,30 @@ On a four-state test graph, two paths with unit weight emit the same word. When 
 
 For an unseen-audio graph comparison we froze the triphone model, both search graphs and the decoder before running all 2,620 recordings from the 40 speakers in LibriSpeech test-clean. The speakers and recordings had zero overlap with train-clean-5 and dev-clean-2. With the Rust feature extractor and decoder held fixed, the two graphs produced identical word IDs and transition IDs for all 2,620 recordings and 1,940,626 frames. Both had 15,373 word errors over 52,576 reference words and used partial traceback on 69 recordings. This comparison isolates graph construction. [OpenSLR 12](https://www.openslr.org/12/) · [Verification script](../tools/check_unseen_audio.py)
 
+### Compare both recognizers from raw audio
+
+The independent comparison supplies the same waveform, acoustic model, word symbols and options to two processes. Each process computes MFCCs, compresses them, accumulates and applies CMVN, adds deltas and decodes with its own graph. Transcripts are scored by unfiltered word ID and acoustic alignment by transition ID at every frame. Each implementation also converts its own alignment to phone IDs and intervals. With `--word-boundary` it derives word timestamps from the recognized words, using its own linear lattice, word alignment and CTM commands. A nonzero exit status records any output mismatch.
+
+On the initial 2,620-file test-clean run at `7741ce1`, independent C++ and Rust recognizers produced identical word sequences on 2,617 recordings and identical transition sequences on 2,591. The corrected Rust feature extractor implements Kaldi's split-radix FFT and float rounding. The GMM decoder computes natural-parameter scores with Kaldi's intermediate precision and visits tied tokens in the upstream HashList order. Across three native models and training/development features, 10,872,727 float32 likelihoods matched bit for bit. These changes were checked with generated inputs and development data.
+
+```sh
+.venv/bin/python tools/check_unseen_audio.py test-other.tar.gz target/test-other-audio \
+  --split test-other --prepare-only \
+  --exclude-data "$S5/data/train_clean_5" --exclude-data "$S5/data/dev_clean_2"
+python3 tools/compare_waveform_decode.py \
+  --wav-scp target/test-other-audio/wav.scp --spk2utt target/test-other-audio/spk2utt \
+  --native-bin "$NATIVE_BIN" --rust-bin "$PWD/.venv/bin" --model "$MODEL" \
+  --native-graph "$NATIVE_HCLG" --rust-graph "$RUST_HCLG" \
+  --word-boundary "$S5/data/lang_nosp/phones/word_boundary.int" --output target/test-other-parity
+```
+
+The graph directories must each contain the same word symbol table in `words.txt`. The default check disables dithering. Add `--default-dither` to use each CLI's ordinary noise setting. For a single WAV, provide a one-line `wav.scp` and a one-line `spk2utt`. A reference transcript is unnecessary for recognition or for comparing the outputs. [Comparison script](../tools/compare_waveform_decode.py) · [LibriSpeech audio and checksums](https://www.openslr.org/12/)
+
 ## Comparisons using reference artifacts
 
 | Experiment | Inputs and coverage | Observed result |
 | --- | --- | --- |
-| MFCCs | 16 real utterances, 18,265 frames, dither disabled for the numeric comparison | Same frame counts and dimensions, RMS difference at most 0.000085. With dithering enabled the two random number streams differ. |
+| MFCCs | 16 real utterances, 18,265 frames, dither disabled for the numeric comparison | An early build had matching dimensions and RMS difference at most 0.000085. The current MFCC tests reproduce all 271,042 coefficients exactly on six real and synthetic waveforms in the 13- and 40-coefficient presets. The default CLI carries its random stream across recordings and matches 26,680 native coefficients on multi-file tests with five configurations. |
 | Archives and transforms | Native feature matrices, all seven compression modes, 67 speaker CMVN matrices | Compressed bytes and speaker statistics matched for the same input. On 9,781 frames, mean normalization and deltas had maximum absolute difference 0.00001526. |
 | Language FSTs | Full disambiguated lexicon and both pruned trigram LMs | Native OpenFst accepted the lexicon with 1,176,707 states. The state and arc payloads of the small and medium grammars matched Kaldi byte for byte, covering 5,982,176 arcs. The complete large trigram compiled to an identical 796,104,128-byte constant ARPA (SHA-256 `83ec8397834b824818f7615e65942f22c9a444d170f9823c988b0e57135ab3db`). |
 | Monophone initialization | Ten real feature matrices with 9,604 frames, the recipe topology and shared-phone sets | The binary initial model (82,556 bytes) and context-dependency tree (5,990 bytes) matched the reference byte for byte. |
@@ -129,5 +150,7 @@ The upstream stage-9 wrapper checks `cuda-compiled` before it prepares features.
 .venv/bin/python tools/run_cpu_tdnn.py "$S5" /path/to/mini-cpu-tdnn \
   --runtime-bin "$NATIVE_BIN" --jobs 2
 ```
+
+The native CPU run completed training, model combination, decoding and rescoring. The recipe's four-epoch setting produced six iterations with 2, 3, 3, 4, 4 and 5 training jobs, or 3.5 passes over its expanded archives. All 21 jobs used CPU and processed 20,145,088 objective frames in total. The final 38,306,520-byte model scored all 1,089 development utterances, with 3,539 errors (17.57%) under tgsmall and 2,525 errors (12.54%) under tglarge. The Rust port still needs its own nnet3/chain trainer.
 
 In a separate model-interchange test, the native decoder loaded a monophone model after one Rust acoustic EM update and decoded the entire held-out set. At a fixed acoustic scale of 0.1, native and Rust strict scorers both measured **49.78% WER**, or 10,024 errors over 20,138 reference words (356 insertions, 2,710 deletions, 6,958 substitutions). This experiment uses a monophone acoustic model and a single operating point. The SAT scores come from the recipe's own tuning grid.

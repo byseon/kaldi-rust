@@ -17,6 +17,7 @@ def _decode(argv):
     parser.add_argument("--max-active", type=int, default=2**31-1)
     parser.add_argument("--min-active", type=int, default=20)
     parser.add_argument("--beam-delta", type=float, default=0.5)
+    parser.add_argument("--hash-ratio", type=float, default=2.0)
     parser.add_argument("--allow-partial", choices=("true", "false"), default="true")
     parser.add_argument("--word-symbol-table")
     parser.add_argument("model")
@@ -40,7 +41,8 @@ def _decode(argv):
             emit_align, align_text = stack.enter_context(_writer(args.alignments))
         for key, obj in _objects(args.features):
             result = decoder.decode(obj, args.acoustic_scale, args.beam, args.min_active,
-                                    args.max_active, args.beam_delta, args.allow_partial == "true")
+                                    args.max_active, args.beam_delta, args.allow_partial == "true",
+                                    args.hash_ratio)
             if result is None:
                 failed += 1
                 continue

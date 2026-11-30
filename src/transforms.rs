@@ -39,7 +39,8 @@ pub fn add_deltas(
             let mut next = vec![0.0; coefficients.len() + 2 * window];
             for j in -w..=w {
                 for (k, &weight) in coefficients.iter().enumerate() {
-                    next[(j + w) as usize + k] += j as f32 * weight;
+                    let value = &mut next[(j + w) as usize + k];
+                    *value = (j as f32).mul_add(weight, *value);
                 }
             }
             for v in &mut next {
@@ -53,7 +54,7 @@ pub fn add_deltas(
                     let index =
                         (t as isize + k as isize - center).clamp(0, features.len() as isize - 1);
                     for (dst, &src) in row[begin..].iter_mut().zip(&features[index as usize]) {
-                        *dst += weight * src;
+                        *dst = weight.mul_add(src, *dst);
                     }
                 }
             }
@@ -103,6 +104,10 @@ pub fn apply_cmvn(
             (1.0, 0.0)
         } else if reverse {
             (stddev, mean)
+        } else if !norm_vars {
+            // ApplyCmvn passes this coefficient to Vector<float>::AddVec
+            // before multiplying it by the double-precision statistic.
+            (1.0, f64::from((-1.0 / count) as f32) * sum)
         } else {
             (1.0 / stddev, -mean * (1.0 / stddev))
         };

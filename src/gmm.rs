@@ -1,10 +1,13 @@
 //! Full-posterior diagonal GMM scoring and maximum-likelihood re-estimation.
-//! See Kaldi src/gmm/diag-gmm.cc and mle-diag-gmm.cc. Computations use f64.
+//! Training uses f64 moments. Decoder scores follow Kaldi's float32 natural-parameter arithmetic.
+mod decoder_score;
+pub(crate) use decoder_score::DecoderFrame;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use std::fmt::Write as _;
 use std::io::{BufWriter, Write as _};
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 type Rows = Vec<Vec<f64>>;
 
@@ -49,6 +52,7 @@ impl Gaussian {
 #[pyclass(frozen, module = "kaldi_rust")]
 pub(crate) struct DiagGmm {
     components: Vec<Gaussian>,
+    decoder_parameters: OnceLock<Vec<decoder_score::NaturalGaussian>>,
 }
 
 impl DiagGmm {
@@ -190,7 +194,10 @@ impl DiagGmm {
             }
             components.push(Gaussian::new(weight, mean, variance));
         }
-        Ok(Self { components })
+        Ok(Self {
+            components,
+            decoder_parameters: OnceLock::new(),
+        })
     }
 
     /// Read a standalone Kaldi text <DiagGMM> object.
@@ -845,6 +852,31 @@ impl AmDiagGmm {
     #[getter]
     fn num_pdfs(&self) -> usize {
         self.pdfs.len()
+    }
+
+    /// Float32 scores used by Kaldi's DecodableAmDiagGmmUnmapped. Positive
+    /// prune values discard mixture terms more than that far below the best.
+    #[pyo3(signature = (features, prune=-1.))]
+    fn decoder_log_likelihoods(
+        &self,
+        py: Python<'_>,
+        features: Rows,
+        prune: f32,
+    ) -> PyResult<Vec<Vec<f32>>> {
+        py.detach(|| {
+            let mut frame = DecoderFrame::default();
+            let mut scores = Vec::new();
+            features
+                .iter()
+                .map(|x| {
+                    frame.set(x)?;
+                    self.pdfs
+                        .iter()
+                        .map(|pdf| pdf.decoder_score(&frame, &mut scores, prune))
+                        .collect()
+                })
+                .collect()
+        })
     }
 
     /// Return one row of acoustic log likelihoods per input frame.

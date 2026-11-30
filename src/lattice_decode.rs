@@ -222,10 +222,11 @@ impl _GmmDecoder {
         active.offer(start, 0., &mut lattice);
         active.epsilon(graph, &mut lattice, options.beam)?;
         let mut scores = vec![f32::NAN; self.pdfs.len()];
+        let mut decoder_frame = crate::gmm::DecoderFrame::default();
         let mut scratch = Vec::new();
         let mut costs = Vec::new();
         for (frame_index, frame) in features.data.chunks_exact(features.cols).enumerate() {
-            self.pdfs[0].validate_frame(frame)?;
+            decoder_frame.set(frame)?;
             scores.fill(f32::NAN);
             let mut acoustic = |label: u32| -> PyResult<f32> {
                 let &pdf = self
@@ -233,7 +234,8 @@ impl _GmmDecoder {
                     .get(label as usize - 1)
                     .ok_or_else(|| invalid("transition outside acoustic model"))?;
                 if scores[pdf].is_nan() {
-                    scores[pdf] = -self.pdfs[pdf].score_frame(frame, &mut scratch)? as f32;
+                    scores[pdf] =
+                        -self.pdfs[pdf].decoder_score(&decoder_frame, &mut scratch, -1.)?;
                 }
                 Ok(scores[pdf])
             };

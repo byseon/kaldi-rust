@@ -29,6 +29,29 @@ def decoding_graph(states, fst_type):
 
 
 class DecodeCliTest(unittest.TestCase):
+    def test_equal_cost_paths_follow_kaldi_hash_list_order(self):
+        from kaldi_rust.decode_cli import _decode
+        # State 1001 shares the first of Kaldi's initial 1000 hash buckets
+        # with state 1. Both 1001 and 2 can finish with the same acoustic cost.
+        states = [(math.inf, []) for _ in range(1003)]
+        states[0] = (math.inf, [(1, 10, 0., 1), (1, 20, 0., 2), (1, 30, 0., 1001)])
+        states[2] = states[1001] = (math.inf, [(1, 0, 0., 1002)])
+        states[1002] = (0., [])
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "model").write_bytes(model())
+            (d / "graph").write_bytes(decoding_graph(states, "vector"))
+            (d / "features").write_bytes(b"u \0B" + fm([[0.], [0.]]))
+            args = [str(d / "model"), str(d / "graph"), f"ark:{d}/features", f"ark,t:{d}/words"]
+            _decode(args)
+            self.assertEqual((d / "words").read_text().split(), ["u", "30"])
+            # Moving 1001 to its own bucket gives state 2 the first equal path.
+            states[0] = (math.inf, [(1, 10, 0., 1), (1, 20, 0., 2), (1, 30, 0., 3)])
+            states[3] = states[1001]
+            (d / "graph").write_bytes(decoding_graph(states, "vector"))
+            _decode(args)
+            self.assertEqual((d / "words").read_text().split(), ["u", "20"])
+
     def test_final_weights_and_output_labels_on_epsilon_arcs(self):
         from kaldi_rust.decode_cli import _decode
         # A one-frame path via label 11 is cheaper before final weights.

@@ -11,7 +11,7 @@ import sys
 import wave
 from pathlib import Path
 
-from . import compute_mfcc, word_errors
+from . import _native, word_errors
 
 
 def _specifier(spec, kind, allowed):
@@ -132,6 +132,7 @@ def _mfcc(argv):
         raise ValueError("supported configurations are the 16 kHz mini LibriSpeech MFCC presets")
     if not math.isfinite(args.dither) or args.dither < 0:
         raise ValueError("dither must be finite and nonnegative")
+    extractor = _native._MfccExtractor(args.use_energy == "true", args.dither, hires)
     scp, flags = _specifier(args.wav_scp, "scp", {"p", "s", "cs"})
     dest, _ = _specifier(args.features_ark, "ark", set())
     done = 0
@@ -152,8 +153,7 @@ def _mfcc(argv):
                     samples = array.array("h", wav.readframes(wav.getnframes()))
                     if sys.byteorder != "little":
                         samples.byteswap()
-                frames = compute_mfcc(samples, use_energy=args.use_energy == "true",
-                                      high_resolution=hires, dither=args.dither)
+                frames = extractor.compute(samples)
             except (ValueError, OSError, EOFError, wave.Error) as exc:
                 if "p" not in flags:
                     raise

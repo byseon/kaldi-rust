@@ -67,8 +67,20 @@ def verify_run(s5, work):
                     or "# Ended (code 0)" not in log or "--use-gpu=no" not in log):
                 raise ValueError(f"missing successful CPU training update: {path}")
             frames += int(obj[2])
-    evidence["training"] = dict(epochs=4.0, iterations=n, jobs_per_iteration=jobs,
-                                successful_jobs=sum(jobs), objective_frames=frames)
+    def count(path, name):
+        match = re.search(rf"(?m)^{name} (\d+)$", path.read_text())
+        if match is None or int(match[1]) == 0:
+            raise ValueError(f"missing {name} in {path}")
+        return int(match[1])
+    archives = count(experiment / "egs/info.txt", "num_scp_files")
+    shifts = count(experiment / "init/info.txt", "frame_subsampling_factor")
+    # The pinned scheduler rounds the number of iterations to an integer. With
+    # two archives, three frame shifts, and the 2-to-5 job ramp, it executes 21
+    # of the nominal 24 shard visits requested by --num-epochs=4.0.
+    evidence["training"] = dict(requested_epochs=4.0, iterations=n, jobs_per_iteration=jobs,
+                                successful_jobs=sum(jobs), objective_frames=frames,
+                                expanded_archives_per_epoch=archives*shifts,
+                                complete_expanded_archive_passes=sum(jobs)/(archives*shifts))
     evidence["cpu_scheduling"] = json.loads((work / "cpu-scheduling.json").read_text())
     return evidence
 

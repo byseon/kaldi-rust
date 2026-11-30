@@ -4,6 +4,13 @@ from kaldi_rust import add_deltas, apply_cmvn
 
 
 class FeatureTransforms(unittest.TestCase):
+    def test_native_float_rounding_in_mean_normalization_and_deltas(self):
+        stats = [[5., 3.], [9., 0.]]
+        self.assertEqual(apply_cmvn([[0.]], stats), [[-1.6666667461395264]])
+        frames = [[x] * 13 for x in (1.25, 17.2, -2.3, -7.14, 1.01)]
+        middle = add_deltas(frames)[2]
+        self.assertEqual((middle[13], middle[26]), (-2.4820003509521484, 0.030999936163425446))
+
     def test_delta_repeated_boundary(self):
         rows = [[1.0], [3.0], [5.0]]
         self.assertEqual(add_deltas(rows, order=2, window=1),
