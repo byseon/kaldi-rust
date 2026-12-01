@@ -1,0 +1,137 @@
+//! Expand a fixed pronunciation using its own MFA tree, trained transitions and GMMs.
+//! The caller assigns global graph labels; pdf IDs here are always model-local.
+use crate::gmm::{BinaryModel, DecoderFrame, DiagGmm};
+use crate::train_graph_model::{Topology, Tree};
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+use std::collections::HashMap;
+
+// source, destination, phone position, emitting pdf (-1 for epsilon), log transition
+type PhoneArc = (usize, usize, usize, i64, f64);
+
+#[pyclass(frozen, name = "_PronunciationHmm")]
+pub(crate) struct PronunciationHmm {
+    tree: Tree,
+    topology: Topology,
+    probabilities: Vec<f64>,
+    first_id: HashMap<(usize, usize, usize, usize), usize>,
+    pdfs: Vec<DiagGmm>,
+}
+
+#[pymethods]
+impl PronunciationHmm {
+    #[new]
+    fn new(tree: &[u8], model: &[u8]) -> PyResult<Self> {
+        let tree = Tree::read(tree)?;
+        if tree.central > 1 || tree.width - tree.central - 1 > 1 {
+            return Err(PyValueError::new_err(
+                "expected a monophone, biphone or triphone tree",
+            ));
+        }
+        let mut reader = BinaryModel(model);
+        reader.expect(b"\0B")?;
+        let (topology, probabilities, _) = Topology::read(&mut reader)?;
+        let pdfs = reader.pdfs()?;
+        let mut first_id = HashMap::new();
+        let mut next = 1;
+        for &tuple @ (phone, state, fwd, slf) in &topology.tuples {
+            let spec = topology
+                .entry(phone)?
+                .get(state)
+                .ok_or_else(|| PyValueError::new_err("invalid transition state"))?;
+            if fwd >= pdfs.len() || slf >= pdfs.len() || first_id.insert(tuple, next).is_some() {
+                return Err(PyValueError::new_err("invalid transition tuple"));
+            }
+            next += spec.arcs.len();
+        }
+        if next != probabilities.len()
+            || probabilities[1..].iter().any(|p| !p.is_finite() || *p > 0.)
+        {
+            return Err(PyValueError::new_err("invalid transition probabilities"));
+        }
+        Ok(Self {
+            tree,
+            topology,
+            probabilities,
+            first_id,
+            pdfs,
+        })
+    }
+
+    fn compile(&self, phones: Vec<u32>, left: u32, right: u32) -> PyResult<(usize, Vec<PhoneArc>)> {
+        if phones.is_empty() {
+            return Err(PyValueError::new_err("empty pronunciation"));
+        }
+        let mut context = vec![left; self.tree.central];
+        context.extend_from_slice(&phones);
+        context.resize(phones.len() + self.tree.width - 1, right);
+        let mut arcs = Vec::new();
+        let mut base = 0;
+        for (pos, &phone) in phones.iter().enumerate() {
+            let window = &context[pos..pos + self.tree.width];
+            let entry = self.topology.entry(phone as usize)?;
+            for (state, spec) in entry.iter().enumerate() {
+                let ids = if spec.forward < 0 {
+                    None
+                } else {
+                    let fwd = self.tree.pdf(window, spec.forward)?;
+                    let slf = self.tree.pdf(window, spec.looping)?;
+                    let first = self
+                        .first_id
+                        .get(&(phone as usize, state, fwd, slf))
+                        .ok_or_else(|| {
+                            PyValueError::new_err("missing context-dependent HMM state")
+                        })?;
+                    Some((*first, fwd, slf))
+                };
+                for (i, &(dest, prob)) in spec.arcs.iter().enumerate() {
+                    let (pdf, logp) = match ids {
+                        Some((first, fwd, slf)) => (
+                            if dest == state { slf } else { fwd } as i64,
+                            self.probabilities[first + i],
+                        ),
+                        None if dest > state => (-1, f64::from(prob).ln()),
+                        None => {
+                            return Err(PyValueError::new_err(
+                                "expected forward non-emitting HMM transitions",
+                            ))
+                        }
+                    };
+                    arcs.push((base + state, base + dest, pos, pdf, logp));
+                }
+            }
+            // The final non-emitting state is the next phone's entry.
+            base += entry.len() - 1;
+        }
+        Ok((base, arcs))
+    }
+
+    fn scores(
+        &self,
+        py: Python<'_>,
+        features: Vec<Vec<f64>>,
+        pdf_ids: Vec<usize>,
+    ) -> PyResult<Vec<Vec<f32>>> {
+        py.detach(|| {
+            let pdfs = pdf_ids
+                .iter()
+                .map(|&id| {
+                    self.pdfs
+                        .get(id)
+                        .ok_or_else(|| PyValueError::new_err("invalid acoustic pdf"))
+                })
+                .collect::<PyResult<Vec<_>>>()?;
+            let mut frame = DecoderFrame::default();
+            let mut scratch = Vec::new();
+            features
+                .iter()
+                .map(|row| {
+                    frame.set(row)?;
+                    pdfs.iter()
+                        .map(|pdf| pdf.decoder_score(&frame, &mut scratch, -1.))
+                        .collect()
+                })
+                .collect()
+        })
+    }
+}

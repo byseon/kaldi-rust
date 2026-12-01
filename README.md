@@ -11,6 +11,8 @@ kaldi-rust packages Rust implementations of Kaldi speech tools as a Python wheel
   - [Prepare a recording and transcript](#2-prepare-a-recording-and-transcript)
   - [Get the acoustic model and dictionary](#3-get-the-acoustic-model-and-dictionary)
   - [Run alignment and read the TextGrid](#4-run-alignment-and-read-the-textgrid)
+- [Align a recording with language tags](#align-a-recording-with-language-tags)
+- [Align a JSONL batch](#batch-alignment)
 - [Install the standalone Kaldi tools](#install-the-standalone-kaldi-tools)
 - [Train a chain TDNN on CPU or GPU](#train-a-chain-tdnn-on-cpu-or-gpu)
   - [Linux with NVIDIA CUDA](#linux-with-nvidia-cuda)
@@ -105,6 +107,58 @@ grids/1272/1272-135031-0012.TextGrid
 ```
 
 For multiple speakers, keep the per-speaker directories and omit `--single_speaker`. To align with the project's basic chain TDNN, add `--chain-model /path/to/final.raw` and supply the MFA archive with the transition model, tree and phone IDs used to train that network. The MFA guide also covers model export and the single-recording command. [MFA guide](docs/mfa.md)
+
+### Align a recording with language tags
+
+With Rust and uv installed, build this revision in the activated MFA environment with `uv pip install --reinstall-package kaldi-rust ".[mfa]"`. Run MFA model commands with the native runtime active. On the Apple Silicon runtime described above, prefix each `mfa` command with `kaldi-rust-mfa-runtime --`.
+
+Next, download one acoustic model and matching dictionary for each language in your recordings. For Korean, US English and French, run the following once. Subsequent alignments use the local MFA store.
+
+```sh
+for model in korean_mfa english_us_arpa french_mfa; do
+  kaldi-rust-mfa-runtime -- mfa model download acoustic "$model"
+  kaldi-rust-mfa-runtime -- mfa model download dictionary "$model"
+done
+```
+
+Write the words in the order they are spoken. Each tag applies until the next one and can touch a word, as in `[en]meeting[ko]을`.
+
+```sh
+printf '%s\n' '[ko] 안녕 [en] hello [fr] bonjour' > transcript.txt
+kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
+```
+
+Tags are case-sensitive. `[ko]`, `[en]` and `[fr]` select the three installed models above. A tag can also be an exact model ID such as `[english_mfa]`. Separate the words as they appear in the dictionary, including for scripts without spaces. If you supply a single `--model`, plain untagged text also works.
+
+To override one language, append `--model en=/path/to/model.zip --dict en=/path/to/lexicon.dict`. Other tags still use the installed models. You can override just the dictionary. Lookup uses the explicit dictionary first, then a same-basename `.dict` beside the model, then the installed dictionary for that model.
+
+For missing words, install the matching MFA G2P model once (for example, `mfa model download g2p korean_mfa`). The aligner automatically generates the top pronunciation for each distinct missing word per tag and reuses it throughout the batch in memory. Known words keep their dictionary pronunciations and weights. Use `--g2p ko=/path/to/model.zip` for a compatible custom model. [Worked Korean G2P example](docs/mfa.md#generate-missing-korean-pronunciations)
+
+To set a pronunciation explicitly, save a per-word array as `words.json` and pass it in place of `transcript.txt`. The example uses Korean MFA symbols for the first word. The English word uses its dictionary entry.
+
+```json
+[
+  {"lang":"ko","word":"안녕","pronunciations":["ɐ n ɲ ʌ ŋ"]},
+  {"lang":"en","word":"hello"}
+]
+```
+
+For Praat, open the recording and `result.TextGrid`, select both objects and choose **View & Edit**. The three tiers are `words`, `phones` and `language`. For machine-readable timestamps, name the output `result.json`. Each word has a language, start and end in seconds, half-open frame offsets and nested phone intervals. Pauses are listed under `silence`. This command exports alignment only. [Multilingual alignment and model compatibility](docs/mfa.md#multilingual-alignment)
+
+#### Batch alignment
+
+Save the following as `recordings.jsonl`, with one JSON object per recording and a distinct output path on each line. Use UTF-8. Use `text` for inline tagged words or `transcript` for a tagged text or per-word JSON file. Paths in the manifest are relative to its directory.
+
+```jsonl
+{"audio":"clips/01.wav","text":"[ko] 안녕 [en] hello","output":"grids/01.TextGrid"}
+{"audio":"clips/02.wav","transcript":"clips/02.txt","output":"timings/02.json"}
+```
+
+```sh
+kaldi-rust-multilingual-align --batch recordings.jsonl
+```
+
+The command reads the transcripts first, loads each distinct acoustic model once, and scans each needed dictionary once for the batch vocabulary. It processes recordings sequentially and computes features only for the language tags in each recording. Models stay in memory until the batch finishes. Each completed output is written separately. If alignment fails on a recording, processing stops and the files already written remain available. Manifest and resource errors can be reported before any recording is processed. The same `--model` and `--dict` overrides apply to the whole batch.
 
 ## Install the standalone Kaldi tools
 
@@ -277,6 +331,57 @@ kaldi-rust-mfa-runtime -- mfa version
 ```
 
 마지막 명령은 처음 실행할 때 네이티브 바인딩을 내려받고 MFA 버전 `3.4.4`를 표시합니다. [녹음·전사 준비부터 TextGrid 출력까지](#align-speech-with-montreal-forced-aligner)
+
+### 녹음 한 개를 언어 태그로 정렬하기
+
+저장소 루트에서 활성화한 MFA 환경에 `uv pip install --reinstall-package kaldi-rust ".[mfa]"`로 현재 소스를 설치하세요. Apple Silicon용 캐시 런타임에서는 모델을 설치할 때 `kaldi-rust-mfa-runtime -- mfa model download g2p korean_mfa`처럼 `mfa` 앞에 런타임 명령을 붙입니다. 다음 명령은 예제에 쓰는 세 언어의 모델과 한국어 G2P를 설치합니다.
+
+```sh
+for model in korean_mfa english_us_arpa french_mfa; do
+  kaldi-rust-mfa-runtime -- mfa model download acoustic "$model"
+  kaldi-rust-mfa-runtime -- mfa model download dictionary "$model"
+done
+kaldi-rust-mfa-runtime -- mfa model download g2p korean_mfa
+```
+
+녹음 내용을 UTF-8 텍스트로 적고, **언어가 바뀌는 곳에만** 태그를 붙입니다. 아래는 `recording.wav`에 “안녕 hello bonjour”가 들어 있는 경우입니다. 두 번째 명령에서 출력 확장자를 `.json`으로 바꾸면 같은 방식으로 정렬한 시간을 프로그램에서 읽을 수 있습니다.
+
+```sh
+printf '%s\n' '[ko] 안녕 [en] hello [fr] bonjour' > transcript.txt
+kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
+```
+
+- **모델 선택**. `[ko]`는 `korean_mfa`, `[en]`은 `english_us_arpa`, `[fr]`은 `french_mfa`를 선택합니다. 태그는 대소문자를 구분하며 줄이 바뀌어도 다음 태그까지 유지됩니다. `[english_mfa]`처럼 설치된 모델 ID를 직접 써도 됩니다. 함께 쓰는 음향 모델은 이 디코더가 읽을 수 있는 GMM-HMM이어야 하고 프레임 시간축이 맞아야 합니다. [모델 호환 조건](docs/mfa.md#multilingual-alignment)
+- **단어 구분**. 일본어·중국어 등은 사전에서 찾을 단위로 띄어 씁니다. `[en]meeting[ko]을`처럼 한 어절의 접미사 앞에서도 모델을 바꿀 수 있습니다. 조사처럼 분리한 단위도 해당 언어의 사전에 있거나 발음을 직접 지정해야 합니다.
+- **경로 지정**. 한 언어만 다른 모델로 처리하려면 명령 끝에 `--model en=/path/to/model.zip --dict en=/path/to/lexicon.dict`를 붙입니다. 사전만 바꿀 때는 `--dict`만 써도 됩니다. 명시한 사전, 모델 옆의 같은 이름인 `.dict`, MFA 저장소의 사전 순서로 찾습니다. `--model`을 하나만 명시하면 단일 언어 전사는 태그를 생략할 수 있습니다.
+- **사전에 없는 단어**. 한국어는 `mfa model download g2p korean_mfa`로 G2P 모델을 한 번 설치합니다. 정렬기가 태그별 미등록 어절의 최상위 발음을 자동 생성합니다. 같은 태그에서 반복되는 어절은 배치 전체에서 한 번만 생성하며, 결과는 메모리에서 재사용합니다. 사전에 있는 단어는 기존 발음과 가중치를 사용합니다. 다른 호환 모델은 `--g2p ko=/path/to/model.zip`로 지정합니다. [한국어 G2P 실행 예시](docs/mfa.md#generate-missing-korean-pronunciations)
+- **단어별 발음 직접 지정**. 입력을 단어별 JSON 배열로 바꾸고 해당 단어에 모델의 음소 기호로 `pronunciations`를 지정합니다. 그 언어의 모든 단어에 발음을 넣었다면 해당 언어의 사전을 생략할 수 있습니다.
+
+예를 들어 아래 전사를 `words.json`으로 저장한 뒤 `kaldi-rust-multilingual-align recording.wav words.json result.json`을 실행합니다. 이 예제의 녹음 내용은 “안녕 hello”입니다.
+
+```json
+[
+  {"lang":"ko","word":"안녕","pronunciations":["ɐ n ɲ ʌ ŋ"]},
+  {"lang":"en","word":"hello"}
+]
+```
+
+**Praat에서 확인하려면** WAV와 TextGrid를 열고 두 객체를 함께 선택한 뒤 **View & Edit**를 누릅니다. `words`는 단어, `phones`는 음소, `language`는 각 단어에 적용한 언어입니다. 무음은 빈 구간으로 보입니다. JSON에서는 `words[].phones`에 음소별 시간이, `silence`에 무음 구간이 들어갑니다. `start`와 `end`는 녹음 시작부터의 초 단위 시간이고, 프레임 범위는 `start_frame` 이상 `end_frame` 미만입니다.
+
+### 여러 녹음을 배치로 정렬하기
+
+`recordings.jsonl`에 **한 줄당 녹음 하나**를 적습니다. 각 줄에는 `audio`와 고유한 `output` 경로가 필요합니다. 전사는 `text`에 바로 적거나 `transcript`로 외부 텍스트·JSON 파일을 지정합니다. 두 필드 중 하나만 사용합니다. 상대 경로의 기준은 JSONL 파일이 있는 디렉터리입니다.
+
+```jsonl
+{"audio":"clips/01.wav","text":"[ko] 안녕 [en] hello","output":"grids/01.TextGrid"}
+{"audio":"clips/02.wav","transcript":"clips/02.txt","output":"timings/02.json"}
+```
+
+```sh
+kaldi-rust-multilingual-align --batch recordings.jsonl
+```
+
+전체 전사에서 언어 태그와 필요한 단어를 먼저 모읍니다. 서로 다른 음향 모델은 각각 한 번만 열고, 각 사전도 배치에 필요한 단어를 찾기 위해 한 번만 읽습니다. 이후 녹음을 순서대로 처리하고 각 녹음에 등장하는 언어에 대해서만 음향 특징을 계산합니다. `--model`과 `--dict`는 배치 전체에 적용됩니다. 목록이나 모델 설정 오류는 정렬을 시작하기 전에 보고될 수 있습니다. 개별 녹음 정렬 중 오류가 나면 그 지점에서 멈추며 이미 저장한 결과는 남습니다.
 
 ### 독립 Kaldi 도구 설치와 CPU·GPU 학습
 
