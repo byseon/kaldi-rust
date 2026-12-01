@@ -1,0 +1,277 @@
+"""Align a recording or JSONL batch with language-tagged MFA models."""
+import argparse
+import json
+from functools import partial
+import sys
+from pathlib import Path
+from typing import NamedTuple
+import re
+import tempfile
+
+from .codeswitch import _validate, alignment_session
+
+
+# Model keys can name a language, dialect, or a particular acoustic inventory.
+LANG = r'[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*'
+TAG = re.compile(r'\[(' + LANG + r')\]')
+EDGE_PUNCTUATION = '.,!?;:，。！？、；：“”"…'
+
+
+# Stable defaults. An exact MFA model ID also works as a tag.
+MODEL_IDS = {
+    'ab': 'abkhaz_cv', 'ba': 'bashkir_cv', 'be': 'belarusian_cv',
+    'bg': 'bulgarian_mfa', 'cs': 'czech_mfa', 'cv': 'chuvash_cv',
+    'de': 'german_mfa', 'el': 'greek_cv', 'en': 'english_us_arpa',
+    'es': 'spanish_mfa', 'eu': 'basque_cv', 'fr': 'french_mfa',
+    'gn': 'guarani_cv', 'ha': 'hausa_mfa', 'hr': 'croatian_mfa',
+    'hu': 'hungarian_cv', 'hy': 'armenian_cv', 'it': 'italian_cv',
+    'ja': 'japanese_mfa', 'ka': 'georgian_cv', 'kk': 'kazakh_cv',
+    'kmr': 'kurmanji_cv', 'ko': 'korean_mfa', 'ky': 'kyrgyz_cv',
+    'nl': 'dutch_cv', 'pl': 'polish_mfa', 'pt': 'portuguese_mfa',
+    'ro': 'romanian_cv', 'ru': 'russian_mfa', 'sv': 'swedish_mfa',
+    'sw': 'swahili_mfa', 'ta': 'tamil_cv', 'th': 'thai_mfa',
+    'tr': 'turkish_mfa', 'tt': 'tatar_cv', 'ug': 'uyghur_cv',
+    'uk': 'ukrainian_mfa', 'uz': 'uzbek_cv', 'vi': 'vietnamese_mfa',
+    'zh': 'mandarin_mfa',
+}
+DICTIONARY_IDS = {'mandarin_mfa': 'mandarin_china_mfa'}
+
+
+def tagged_words(text, default_lang=None):
+    """Expand inline language spans without guessing language from spelling."""
+    parts = TAG.split(text)
+    spans = [(default_lang, parts[0]), *zip(parts[1::2], parts[2::2])]
+    words = []
+    for i, (lang, span) in enumerate(spans):
+        if '[' in span or ']' in span:
+            raise ValueError('invalid [language] tag in transcript')
+        tokens = [t.strip(EDGE_PUNCTUATION) for t in span.split()]
+        tokens = [t for t in tokens if t]
+        if not tokens and i:
+            raise ValueError(f'empty language span [{lang}]')
+        if tokens and not lang:
+            raise ValueError('add a [language] tag before the first word or supply one --model for plain text')
+        words.extend(dict(word=word, lang=lang) for word in tokens)
+    if not words:
+        raise ValueError('transcript contains no words')
+    return words
+
+
+def model_paths(bindings):
+    paths = {}
+    for binding in bindings:
+        lang, separator, path = binding.partition('=')
+        if not separator or not re.fullmatch(LANG, lang) or not path:
+            raise ValueError(f'expected LANG=PATH, got {binding!r}')
+        if lang in paths:
+            raise ValueError(f'duplicate binding for {lang}')
+        paths[lang] = Path(path)
+    return paths
+
+
+def resolve_resources(words, models, dictionaries):
+    """Look up only the model and dictionary pairs used in this recording."""
+    from montreal_forced_aligner.models import AcousticModel, DictionaryModel
+
+    _validate(words)
+    languages = dict.fromkeys(w['lang'] for w in words)
+    needs_dictionary = {w['lang'] for w in words if 'pronunciations' not in w}
+    unused = dictionaries.keys() - languages.keys() - models.keys()
+    if unused:
+        raise ValueError('dictionary supplied for unknown tag: ' + ', '.join(sorted(unused)))
+    resolved_models = {}
+    resolved_dicts = {}
+    for lang in languages:
+        if not re.fullmatch(LANG, lang):
+            raise ValueError(f'invalid language key {lang!r}')
+        model_id = MODEL_IDS.get(lang, lang)
+        model = models.get(lang)
+        if model is None:
+            model = AcousticModel.get_pretrained_path(model_id)
+            if model is None:
+                raise ValueError(f'[{lang}] acoustic model {model_id!r} is not installed. '
+                                 f'Use --model {lang}=PATH or install it with mfa model download acoustic {model_id}')
+        resolved_models[lang] = model
+        if lang not in needs_dictionary:
+            continue
+        dictionary = dictionaries.get(lang)
+        if dictionary is None:
+            dictionary = model.with_suffix('.dict')
+            if not dictionary.is_file():
+                dictionary_id = DICTIONARY_IDS.get(model.stem, model.stem)
+                dictionary = DictionaryModel.get_pretrained_path(dictionary_id)
+                if dictionary is None:
+                    raise ValueError(f'[{lang}] missing dictionary {dictionary_id!r}. '
+                                     f'Use --dict {lang}=PATH or mfa model download dictionary {dictionary_id}')
+        resolved_dicts[lang] = dictionary
+    return resolved_models, resolved_dicts
+
+
+def generate_oovs(lang, words, *, models, overrides):
+    """Predict one complete pronunciation for each missing word in this tag."""
+    from montreal_forced_aligner.g2p.generator import PyniniGenerator, clean_up_word
+    from montreal_forced_aligner.models import G2PModel
+    from pynini.lib import rewrite
+
+    path = overrides.get(lang)
+    if path is None:
+        acoustic_id = models[lang].stem
+        model_id = DICTIONARY_IDS.get(acoustic_id, acoustic_id)
+        path = G2PModel.get_pretrained_path(model_id)
+        if path is None:
+            raise ValueError(f'[{lang}] {words[0]!r} needs a pronunciation. Install a matching G2P '
+                             f'with mfa model download g2p {model_id} if available, use '
+                             f'--g2p {lang}=PATH, or supply pronunciations in the transcript.')
+    if not path.exists():
+        raise ValueError(f'[{lang}] G2P model not found: {path}')
+    entries = {}
+    with tempfile.TemporaryDirectory() as directory:
+        model = G2PModel(path, root_directory=Path(directory))
+        generator = PyniniGenerator(g2p_model=model, num_pronunciations=1)
+        generator.setup()
+        for word in words:
+            cleaned, unknown = clean_up_word(word, model.meta['graphemes'],
+                                             unicode_decomposition=model.meta['unicode_decomposition'])
+            if unknown or not cleaned:
+                raise ValueError(f'[{lang}] G2P {path.name} cannot cover {word!r}; '
+                                 'supply a dictionary entry or explicit pronunciations')
+            try:
+                predictions = generator.rewriter(cleaned)
+            except rewrite.Error:
+                predictions = []
+            if not predictions or not predictions[0].pronunciation.split():
+                raise ValueError(f'[{lang}] G2P {path.name} produced no pronunciation for {word!r}; '
+                                 'supply a dictionary entry or explicit pronunciations')
+            entries[word] = {tuple(predictions[0].pronunciation.split()): 1.0}
+    print(f'[{lang}] {path.name}: generated pronunciations for {len(entries)} distinct OOV(s)', file=sys.stderr)
+    return entries
+
+
+def write_textgrid(result, path):
+    from praatio import textgrid
+
+    duration = result['duration']
+    words = result['words']
+    grid = textgrid.Textgrid(0, duration)
+    tiers = {
+        'words': [(w['start'], w['end'], w['word']) for w in words],
+        'phones': [(p['start'], p['end'], p['phone']) for w in words for p in w['phones']],
+        'language': [(w['start'], w['end'], w['lang']) for w in words],
+    }
+    for name, entries in tiers.items():
+        grid.addTier(textgrid.IntervalTier(name, entries, 0, duration))
+    grid.save(str(path), format='long_textgrid', includeBlankSpaces=True)
+
+
+class Job(NamedTuple):
+    audio: Path
+    words: list
+    output: Path
+
+
+def read_transcript(path, default_lang):
+    text = path.read_text(encoding='utf-8-sig')
+    if path.suffix.lower() == '.json':
+        words = json.loads(text)
+        _validate(words)
+        return words
+    return tagged_words(text, default_lang)
+
+
+def read_batch(manifest, default_lang):
+    jobs = []
+    outputs = set()
+    inputs = {manifest.resolve()}
+    with manifest.open(encoding='utf-8-sig') as stream:
+        for number, line in enumerate(stream, 1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+                if not isinstance(row, dict) or ('transcript' in row) == ('text' in row):
+                    raise ValueError('expected audio, output and exactly one of text or transcript')
+                source = 'text' if 'text' in row else 'transcript'
+                if not all(isinstance(row.get(key), str) and row[key].strip() for key in ('audio', 'output', source)):
+                    raise ValueError('audio, output and transcript or text must be nonempty strings')
+                audio = manifest.parent / row['audio']
+                output = manifest.parent / row['output']
+                if output.suffix.lower() not in ('.textgrid', '.json'):
+                    raise ValueError('output must end in .TextGrid or .json')
+                if output.resolve() in outputs:
+                    raise ValueError(f'duplicate output {output}')
+                inputs.add(audio.resolve())
+                outputs.add(output.resolve())
+                if source == 'text':
+                    words = tagged_words(row['text'], default_lang)
+                else:
+                    transcript = manifest.parent / row['transcript']
+                    inputs.add(transcript.resolve())
+                    words = read_transcript(transcript, default_lang)
+                jobs.append(Job(audio, words, output))
+            except (OSError, ValueError) as exc:
+                raise ValueError(f'{manifest}:{number}: {exc}') from exc
+    if not jobs:
+        raise ValueError(f'{manifest}: empty batch')
+    conflicts = inputs & outputs
+    if conflicts:
+        raise ValueError(f'output also used as input: {min(conflicts)}')
+    return jobs
+
+
+def write_result(result, output):
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent) as directory:
+        staged = Path(directory) / output.name
+        if output.suffix.lower() == '.textgrid':
+            write_textgrid(result, staged)
+        else:
+            staged.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf8')
+        staged.replace(output)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('audio', nargs='?', type=Path)
+    parser.add_argument('transcript', nargs='?', type=Path, help='tagged UTF-8 text or a per-word .json transcript')
+    parser.add_argument('output', nargs='?', type=Path, help='output .TextGrid or .json')
+    parser.add_argument('--batch', type=Path, metavar='MANIFEST.jsonl', help='align multiple recordings with shared models')
+    parser.add_argument('--model', action='append', default=[], metavar='LANG=PATH',
+                        help='override the installed acoustic model for this tag')
+    parser.add_argument('--dict', dest='dictionaries', action='append', default=[], metavar='LANG=PATH',
+                        help='override the dictionary for this tag')
+    parser.add_argument('--g2p', action='append', default=[], metavar='LANG=PATH',
+                        help='override the installed G2P model for missing words in this tag')
+    args = parser.parse_args(argv)
+    paths = (args.audio, args.transcript, args.output)
+    if (args.batch and any(paths)) or (not args.batch and not all(paths)):
+        parser.error('supply AUDIO TRANSCRIPT OUTPUT or --batch MANIFEST.jsonl')
+    try:
+        models = model_paths(args.model)
+        dictionaries = model_paths(args.dictionaries)
+        default_lang = next(iter(models)) if len(models) == 1 else None
+        if args.batch:
+            jobs = read_batch(args.batch, default_lang)
+        else:
+            if args.output.suffix.lower() not in ('.textgrid', '.json'):
+                raise ValueError('output must end in .TextGrid or .json')
+            jobs = [Job(args.audio, read_transcript(args.transcript, default_lang), args.output)]
+        from .mfa_runtime import use_cli_runtime
+        use_cli_runtime('kaldi_rust.multilingual_align', sys.argv[1:] if argv is None else argv)
+        vocabulary = [word for job in jobs for word in job.words]
+        models, dictionaries = resolve_resources(vocabulary, models, dictionaries)
+        overrides = model_paths(args.g2p)
+        if overrides.keys() - models.keys():
+            raise ValueError('G2P supplied for unknown tag: ' + ', '.join(sorted(overrides.keys() - models.keys())))
+        generate = partial(generate_oovs, models=models, overrides=overrides)
+        with alignment_session(vocabulary, models, dictionaries, generate_oovs=generate) as align:
+            for audio, words, output in jobs:
+                try:
+                    write_result(align(audio, words, score_candidates=False), output)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    raise ValueError(f'{audio}: {exc}') from exc
+    except (OSError, ValueError, ImportError, RuntimeError) as exc:
+        parser.exit(1, f'{parser.prog}: {exc}\n')
+
+
+if __name__ == '__main__':
+    main()

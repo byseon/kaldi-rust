@@ -39,6 +39,7 @@ mod mono;
 mod phone_alignment;
 mod pitch;
 mod posterior_tools;
+mod pronunciation_hmm;
 mod tdnn;
 mod train_graph;
 mod train_graph_model;
@@ -132,6 +133,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<const_arpa_scoring::ConstArpaLm>()?;
     module.add_class::<decoder::_GmmDecoder>()?;
     align_cli::register(module)?;
+    module.add_class::<pronunciation_hmm::PronunciationHmm>()?;
     module.add_class::<training::GmmAccumulators>()?;
     module.add_class::<tree_stats::TreeStats>()?;
     module.add_class::<tree_stats::TreeStatsOptions>()?;

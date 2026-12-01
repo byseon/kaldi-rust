@@ -85,3 +85,82 @@ Fixed-transcript mode uses the Rust training-graph compiler on both the single-r
 On both held-out recordings, the Rust corpus GMM also produced byte-identical TextGrids to stock MFA with the official English US ARPA acoustic archive. The weighted transition-ID input graphs produced by the two compilers agreed in an OpenFst equivalence check (tolerance 0.001) for the two transcripts under both the monophone and ARPA models.
 
 The installed release wheel also trained a new chain TDNN with `kaldi-rust-train-chain` on 16 mini LibriSpeech training utterances (14,614 frames per epoch, two CPU epochs). The reloaded model improved from −1.294888 to −0.876279 LF-MMI per frame. Packaging that training run's own monophone model and tree and passing the new `final.raw` to the corpus command produced TextGrids for both held-out recordings (202 and 172 frames).
+
+## Multilingual alignment
+
+Use `kaldi-rust-multilingual-align` from a wheel built from this checkout with the MFA runtime. It aligns one full recording and exports timestamps for each word and phone. In a UTF-8 text file, put a tag wherever the language changes. For example, a file named `transcript.txt` can contain:
+
+```text
+[ko] 안녕 [en] hello [fr] bonjour
+```
+
+```sh
+kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
+```
+
+Each tag is a case-sensitive key. The CLI resolves short language tags (for example `ko`, `en`, `fr`, `de`, `ja`, `es`, and `zh`) or an exact installed MFA model ID, using MFA's configured acoustic and dictionary directories. For `zh`, the default pair is `mandarin_mfa` and `mandarin_china_mfa`. For `en`, both IDs are `english_us_arpa`. Install the pair once with `mfa model download acoustic MODEL_ID` and `mfa model download dictionary DICTIONARY_ID`. Alignment then runs offline. [Model installation example](../README.md#align-a-recording-with-language-tags)
+
+Explicit `--model LANG=PATH` and `--dict LANG=PATH` take priority for that tag. For dictionary lookup, a same-basename `.dict` beside the selected model takes priority over the installed dictionary. For a JSON transcript with explicit pronunciations on every word of a language, only its acoustic model is needed. Models may use different phone symbols. Each dictionary must use its own model's inventory. The decoder currently reads diagonal GMM alignment models with mono-, bi- or triphone trees and a common frame grid. Individual model combinations may place switch boundaries differently because their acoustic likelihoods are trained independently. [MFA acoustic model catalog](https://mfa-models.readthedocs.io/en/latest/acoustic/index.html)
+
+Tags apply across newlines until the next tag. With a single explicit `--model`, plain text works too. Supply dictionary tokens separated by whitespace for scripts without spaces. Tags can also touch a word, e.g. `[en]meeting[ko]을`, to switch at a suffix. The parser trims common sentence punctuation such as commas, periods and question marks at token edges. Out-of-dictionary forms use the installed G2P. To supply a specific pronunciation, use the per-word JSON format below. Tag with the model that represents the spoken pronunciation, including for loanwords.
+
+Use `.TextGrid` for word, phone and language tiers in Praat (pauses are blank). Use `.json` for frame and second offsets, language-tagged words, their phones and separate silence intervals. Both outputs use one Viterbi alignment. Dictionary variants compete during alignment and no candidate forward scores are computed. Python callers can request the same result with `codeswitch.align_words(audio, words, models, dictionaries, score_candidates=False)`.
+
+For multiple recordings, run `kaldi-rust-multilingual-align --batch recordings.jsonl`. The manifest supplies one audio, transcript or inline text, and output path per row. The process shares the loaded acoustic models and dictionary entries across recordings. [Batch example](../README.md#batch-alignment)
+
+### Generate missing Korean pronunciations
+
+Install the acoustic model and dictionary for each tag, then install a compatible G2P model for any tag that needs new pronunciations. For the four HiKE Korean–English test recordings (rows 20, 30, 44 and 81), the stock dictionaries cover every English word. Run these commands in an environment with the MFA native runtime active.
+
+```sh
+for model in korean_mfa english_us_arpa; do
+  mfa model download acoustic "$model"
+  mfa model download dictionary "$model"
+done
+mfa model download g2p korean_mfa
+kaldi-rust-multilingual-align --batch recordings.jsonl
+```
+
+A HiKE manifest row looks like this:
+
+```jsonl
+{"audio":"hike-44.wav","text":"[en] this drama had solid [ko] 서사 [en] and great [ko] 연출","output":"hike-44.TextGrid"}
+```
+
+The three Korean out-of-dictionary forms were `감사합니다`, `서사` and `안녕하세요`. The aligner predicts one pronunciation for each distinct lowercased word within its tag before decoding. Each required G2P is opened once per tag and the predictions live in the alignment session. Supplied per-token pronunciations take priority, followed by dictionary entries, then G2P. Source dictionaries stay on disk as installed.
+
+By default the G2P ID follows the selected acoustic archive basename (for Mandarin, `mandarin_china_mfa`). If your language has several regional G2Ps or your archive has a custom name, pass the desired compatible model with `--g2p TAG=/path/to/model.zip`. A missing model, an unsupported grapheme or a word with no prediction is reported with its tag and spelling. A dictionary-complete batch needs only the acoustic models and dictionaries.
+
+The official Korean G2P predicts `sʰ ʌː sʰ ɐ` for `서사`. The label is a pronunciation hypothesis. In HiKE row 44 the final `ɐ` of `서사` was aligned to 2.48–2.49 s, followed by `AE1` of *and* at 2.49–2.79 s. Inspect that vowel boundary in Praat when using these timings. [HiKE dataset](https://huggingface.co/datasets/thetaone-ai/HiKE) · [Korean MFA G2P](https://mfa-models.readthedocs.io/en/latest/g2p/Korean/Korean%20MFA%20G2P%20model%20v3_0_0.html)
+
+## Korean–English alignment with two pretrained GMMs
+
+`kaldi-rust-codeswitch-align` takes a full recording, a UTF-8 JSON transcript, and a model and MFA-format dictionary for each language. Install a wheel built from this checkout with the MFA runtime described above. Tag each word with the language whose acoustic model should score it. This example uses English ARPA phone symbols.
+
+```json
+[
+  {"word": "안녕하세요", "lang": "ko", "pronunciations": ["ɐ n ɲ ʌ ŋ h ɐ sʰ e j o"]},
+  {"word": "how", "lang": "en"},
+  {"word": "can", "lang": "en"},
+  {"word": "i", "lang": "en"},
+  {"word": "get", "lang": "en", "phone_alternatives": {"T": ["D"]}},
+  {"word": "to", "lang": "en"},
+  {"word": "광화문", "lang": "ko"}
+]
+```
+
+```sh
+kaldi-rust-codeswitch-align recording.wav words.json result.json \
+  --ko-model korean_mfa.zip --ko-dict korean_mfa.dict \
+  --en-model english_us_arpa.zip --en-dict english_us_arpa.dict
+```
+
+A dictionary with the same basename beside its model is discovered automatically (for example, `korean_mfa.zip` and `korean_mfa.dict`). A language can also get all of its pronunciations directly from the transcript. By default all listed dictionary pronunciations compete using their pronunciation weights. Per-token `pronunciations` replaces the dictionary entry with equally weighted alternatives and also handles out-of-vocabulary forms. Use the exact dictionary phone symbols. For switches inside a whitespace-delimited token, supply separately tagged lexical units.
+
+The aligner extracts full-recording features with each speaker-independent MFA model. Both models must use a matching frame grid. It compiles the allowed HMM paths with their own context tree, transition probabilities and GMM pdfs. It preserves neighboring phone context within a language, resets context across languages, and allows a pause at each word boundary. A pause uses the preceding language's silence model, or the first language's model at onset. The current graph uses equal pause/skip entry weights. Pronunciation scores and output intervals use half-open frame spans. Times are in seconds from the start of the file.
+
+- **Alignment.** One Viterbi search covers the recording. Each word contains its model language, aligned phone intervals, and the zero-based index of the selected dictionary or supplied candidate. Optional silence intervals appear separately. The default acoustic scale is 0.1. A relative English likelihood offset can be supplied via `--en-frame-bias` if calibrated on annotated switch boundaries. The default is zero.
+- **Word scores.** On the chosen word interval, the forward algorithm sums all HMM paths for each candidate with the same external phone context. `forward_log_score` uses unscaled acoustic log likelihoods and trained HMM transition probabilities. `delta_from_best` subtracts the best candidate's score on that interval. Neither score includes dictionary priors, alignment bias, or human-rating calibration. An impossible candidate has JSON `null` for both scores.
+- **Phone scores.** Optional `phone_alternatives` requests a second comparison on the selected phone's own interval, with its neighbors and word position held fixed. In the example above, each aligned `T` in *get* receives forward scores for `T` and `D` under the English model. The request does not change which pronunciation wins the word alignment.
+
+The example transcript corresponds to HiKE test row 30, ID `26894647-2302-418f-92b9-8824498b3d34`, revision `255609b24005e1fcce3f8b3a452260aaf2872cc9`. HiKE provides recordings and transcripts for Korean–English ASR. The word language tags and out-of-dictionary pronunciation in this example were supplied for the alignment. [HiKE dataset](https://huggingface.co/datasets/thetaone-ai/HiKE) · [Korean model](https://github.com/MontrealCorpusTools/mfa-models/releases/tag/acoustic-korean_mfa-v3.0.0) · [English ARPA model](https://github.com/MontrealCorpusTools/mfa-models/releases/tag/acoustic-english_us_arpa-v3.0.0)
