@@ -70,7 +70,7 @@ The installed release wheel also trained a new chain TDNN with `kaldi-rust-train
 
 ## Multilingual alignment
 
-Use `kaldi-rust-multilingual-align` from a wheel built from this checkout with the MFA runtime. It aligns one full recording and exports timestamps for each word and phone. In a UTF-8 text file, put a tag wherever the language changes. For example, a file named `transcript.txt` can contain:
+Use `kaldi-rust-multilingual-align` from the MFA-enabled platform wheel. It aligns one full recording and exports timestamps for each word and phone. In a UTF-8 text file, put a tag wherever the language changes. For example, a file named `transcript.txt` can contain:
 
 ```text
 [ko] 안녕 [en] hello [fr] bonjour
@@ -117,7 +117,7 @@ The official Korean G2P predicts `sʰ ʌː sʰ ɐ` for `서사`. The label is a 
 
 ## Korean–English alignment with two pretrained GMMs
 
-`kaldi-rust-codeswitch-align` takes a full recording, a UTF-8 JSON transcript, and a model and MFA-format dictionary for each language. Install a wheel built from this checkout with the MFA runtime described above. Tag each word with the language whose acoustic model should score it. This example uses English ARPA phone symbols.
+`kaldi-rust-codeswitch-align` takes a full recording, a UTF-8 JSON transcript, and a model and MFA-format dictionary for each language. Install the MFA-enabled platform wheel as described above. Tag each word with the language whose acoustic model should score it. This example uses English ARPA phone symbols.
 
 ```json
 [
