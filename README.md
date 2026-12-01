@@ -162,6 +162,8 @@ The command reads the transcripts first, loads each distinct acoustic model once
 
 ## Install the standalone Kaldi tools
 
+Try the GPU example in your browser. It downloads eight WAV recordings of spoken digits, extracts MFCCs, and trains a small chain TDNN on a Colab GPU. [Open the spoken-digit notebook in Colab](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/chain_tdnn_cuda.ipynb)
+
 Install the prebuilt wheel from PyPI on Apple Silicon (macOS 11+) or x86_64 Linux (glibc 2.28+). Both wheels support CPython 3.10 or newer. Run these commands in any directory. [PyPI package](https://pypi.org/project/kaldi-rust/)
 
 ```sh
@@ -222,7 +224,7 @@ kaldi-rust-train-chain /path/to/s5 exp/chain-cuda \
 
 The command requires a CUDA device and prints its name. A successful run writes `exp/chain-cuda/final.raw` and records the device in `exp/chain-cuda/result.json`. If the device check fails, confirm the driver can see the GPU and select a compatible CUDA build of PyTorch. [PyTorch installation selector](https://pytorch.org/get-started/locally/)
 
-**Verified on Google Colab.** The command above ran with the prebuilt Linux wheel on an NVIDIA Tesla T4 using PyTorch `2.14.1+cu130`, CUDA 13.0 and driver `580.82.07`. The trainer reported `cuda:0 (Tesla T4)` and processed 17,350 frames across two epochs on eight mini LibriSpeech utterances. The training command took 6.92 seconds. After reloading `final.raw`, the LF-MMI objective per frame was −0.924909, up from −1.239693 before training.
+**Verified on Google Colab.** In a fresh CPython 3.13 environment on an NVIDIA Tesla T4, `uv pip install --torch-backend=auto 'kaldi-rust[torch]'` installed kaldi-rust `0.1.0a5` and PyTorch `2.15.0+cu132` (CUDA 13.2). The mini LibriSpeech command processed 17,350 frames across two epochs in 5.57 seconds. After reloading `final.raw`, the LF-MMI objective per frame improved from −1.239693 to −0.924909.
 
 ### Training commands
 
@@ -384,6 +386,8 @@ kaldi-rust-multilingual-align --batch recordings.jsonl
 전체 전사에서 언어 태그와 필요한 단어를 먼저 모읍니다. 서로 다른 음향 모델은 각각 한 번만 열고, 각 사전도 배치에 필요한 단어를 찾기 위해 한 번만 읽습니다. 이후 녹음을 순서대로 처리하고 각 녹음에 등장하는 언어에 대해서만 음향 특징을 계산합니다. `--model`과 `--dict`는 배치 전체에 적용됩니다. 목록이나 모델 설정 오류는 정렬을 시작하기 전에 보고될 수 있습니다. 개별 녹음 정렬 중 오류가 나면 그 지점에서 멈추며 이미 저장한 결과는 남습니다.
 
 ### 독립 Kaldi 도구 설치와 CPU·GPU 학습
+
+Colab에서 음성 파일로 바로 실습할 수 있습니다. 노트북은 영어 숫자 발음 녹음 8개를 내려받아 MFCC를 추출하고 GPU에서 작은 chain TDNN을 학습합니다. [Colab에서 음성 학습 예제 열기](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/chain_tdnn_cuda.ipynb)
 
 Apple Silicon Mac(macOS 11 이상)과 x86_64 Linux(glibc 2.28 이상)에서는 CPython 3.10 이상으로 아래 명령을 실행하면 됩니다. uv가 PyPI에서 환경에 맞는 wheel을 설치하므로 Rust 컴파일러나 소스 코드는 필요하지 않습니다. [PyPI 패키지](https://pypi.org/project/kaldi-rust/)
 
