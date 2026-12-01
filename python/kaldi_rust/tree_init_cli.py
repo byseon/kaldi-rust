@@ -85,13 +85,15 @@ def convert_ali():
     parser.add_argument("--phone-map")
     parser.add_argument("--reorder", choices=("true", "false"), default="true")
     parser.add_argument("--repeat-frames", choices=("true", "false"), default="false")
-    parser.add_argument("--frame-subsampling-factor", type=int, choices=(1,), default=1)
+    parser.add_argument("--frame-subsampling-factor", type=int, default=1)
     parser.add_argument("old_model")
     parser.add_argument("new_model")
     parser.add_argument("tree")
     parser.add_argument("alignments")
     parser.add_argument("output")
     args = parser.parse_args()
+    if args.frame_subsampling_factor <= 0:
+        parser.error("frame subsampling factor must be positive")
     phone_map = None
     if args.phone_map:
         phone_map = {}
@@ -105,7 +107,7 @@ def convert_ali():
     done = failed = 0
     with _writer(args.output) as (write, text):
         for key, ids in iter_alignments(args.alignments):
-            converted = converter.convert(ids, args.reorder == "true")
+            converted = converter.convert(ids, args.reorder == "true", args.frame_subsampling_factor, args.repeat_frames == "true")
             if converted is None:
                 print(f"Could not convert alignment for {key}", file=sys.stderr)
                 failed += 1

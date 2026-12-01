@@ -95,6 +95,25 @@ impl Header {
     }
 }
 
+/// Serialize frame-major BaseFloat output without promoting a potentially large score matrix.
+pub(crate) fn encode_scores(
+    rows: usize,
+    cols: usize,
+    values: impl Iterator<Item = f32>,
+) -> Result<Vec<u8>, String> {
+    let mut bytes = b"\0BFM ".to_vec();
+    for dim in [rows, cols] {
+        bytes.push(4);
+        bytes.extend(
+            i32::try_from(dim)
+                .map_err(|_| "score dimension exceeds int32")?
+                .to_le_bytes(),
+        );
+    }
+    bytes.extend(values.flat_map(f32::to_le_bytes));
+    Ok(bytes)
+}
+
 pub struct Matrix {
     pub rows: usize,
     pub cols: usize,

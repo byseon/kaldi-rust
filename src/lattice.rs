@@ -76,6 +76,47 @@ fn add_log(a: f64, b: f64) -> f64 {
 }
 
 impl KaldiLattice {
+    fn best_arc_trace(
+        &self,
+        acoustic_scale: f32,
+        lm_scale: f32,
+        word_penalty: f32,
+    ) -> PyResult<(Vec<(usize, usize)>, usize)> {
+        let order = self.order()?;
+        let mut costs = vec![f64::INFINITY; order.len()];
+        costs[self.start] = 0.;
+        let mut pred = vec![None; order.len()];
+        let mut best = (f64::INFINITY, 0);
+        for s in order {
+            let previous = costs[s];
+            for (i, (dest, w, g, a, _)) in self.states[s].1.iter().enumerate() {
+                let cost = previous
+                    + f64::from(g * lm_scale + a * acoustic_scale)
+                    + if *w == 0 { 0. } else { f64::from(word_penalty) };
+                if cost < costs[*dest] {
+                    costs[*dest] = cost;
+                    pred[*dest] = Some((s, i));
+                }
+            }
+            if let Some((g, a, _)) = &self.states[s].0 {
+                let end = previous + f64::from(g * lm_scale + a * acoustic_scale);
+                if end < best.0 {
+                    best = (end, s);
+                }
+            }
+        }
+        if !best.0.is_finite() {
+            return Err(invalid("lattice has no accepting path"));
+        }
+        let mut current = best.1;
+        let mut trace = Vec::new();
+        while let Some((s, i)) = pred[current] {
+            trace.push((s, i));
+            current = s;
+        }
+        Ok((trace, best.1))
+    }
+
     pub(crate) fn order(&self) -> PyResult<Vec<usize>> {
         let mut incoming = vec![0usize; self.states.len()];
         for (_, arcs) in &self.states {
@@ -189,21 +230,23 @@ impl KaldiLattice {
     fn phone_determinize(
         &self,
         py: Python<'_>,
-        decoder: &crate::decoder::_GmmDecoder,
+        decoder: &Bound<'_, PyAny>,
         beam: f64,
         acoustic_scale: f32,
         delta: f32,
         max_memory: usize,
     ) -> PyResult<Self> {
-        py.detach(|| {
-            self.phone_pass(
-                &decoder.phone_starts,
-                beam,
-                acoustic_scale,
-                delta,
-                max_memory,
-            )
-        })
+        let gmm_borrow;
+        let starts = if let Ok(gmm) = decoder.cast::<crate::decoder::_GmmDecoder>() {
+            gmm_borrow = gmm.try_borrow()?;
+            &gmm_borrow.phone_starts
+        } else {
+            &decoder
+                .cast::<crate::nnet_decode::_MappedLatticeDecoder>()?
+                .get()
+                .phone_starts
+        };
+        py.detach(|| self.phone_pass(starts, beam, acoustic_scale, delta, max_memory))
     }
 
     #[pyo3(signature=(model,features,old_acoustic_scale=0.))]
@@ -352,6 +395,41 @@ impl KaldiLattice {
         Ok(result)
     }
 
+    fn one_best_lattice(
+        &self,
+        acoustic_scale: f32,
+        lm_scale: f32,
+        word_penalty: f32,
+    ) -> PyResult<Self> {
+        let compact = crate::lattice_eval::as_compact(self)?;
+        let (trace, last) =
+            compact.best_arc_trace(acoustic_scale, lm_scale, word_penalty.max(0.0))?;
+        let mut states = Vec::with_capacity(trace.len() + 1);
+        for (s, i) in trace.into_iter().rev() {
+            let (_, word, graph, acoustic, ids) = &compact.states[s].1[i];
+            states.push((
+                None,
+                vec![(states.len() + 1, *word, *graph, *acoustic, ids.clone())],
+            ));
+        }
+        states.push((compact.states[last].0.clone(), Vec::new()));
+        Ok(Self {
+            start: 0,
+            states,
+            compact: true,
+        })
+    }
+
+    fn align_phones(
+        &self,
+        model: &crate::phone_alignment::TransitionModel,
+        reorder: bool,
+        replace_output_symbols: bool,
+        remove_epsilon: bool,
+    ) -> PyResult<(Self, bool)> {
+        crate::lattice_phones::align(self, model, reorder, replace_output_symbols, remove_epsilon)
+    }
+
     #[pyo3(signature=(acoustic_scale=1.,lm_scale=1.,word_penalty=0.))]
     pub(crate) fn best_path(
         &self,
@@ -359,38 +437,7 @@ impl KaldiLattice {
         lm_scale: f32,
         word_penalty: f32,
     ) -> PyResult<(Vec<u32>, Vec<u32>)> {
-        let order = self.order()?;
-        let mut costs = vec![f64::INFINITY; order.len()];
-        costs[self.start] = 0.;
-        let mut pred = vec![None; order.len()];
-        let mut best = (f64::INFINITY, 0);
-        for s in order {
-            let previous = costs[s];
-            for (i, (dest, w, g, a, _)) in self.states[s].1.iter().enumerate() {
-                let cost = previous
-                    + f64::from(g * lm_scale + a * acoustic_scale)
-                    + if *w == 0 { 0. } else { f64::from(word_penalty) };
-                if cost < costs[*dest] {
-                    costs[*dest] = cost;
-                    pred[*dest] = Some((s, i));
-                }
-            }
-            if let Some((g, a, _)) = &self.states[s].0 {
-                let end = previous + f64::from(g * lm_scale + a * acoustic_scale);
-                if end < best.0 {
-                    best = (end, s);
-                }
-            }
-        }
-        if !best.0.is_finite() {
-            return Err(invalid("lattice has no accepting path"));
-        }
-        let mut current = best.1;
-        let mut trace = Vec::new();
-        while let Some((s, i)) = pred[current] {
-            trace.push((s, i));
-            current = s;
-        }
+        let (trace, last) = self.best_arc_trace(acoustic_scale, lm_scale, word_penalty)?;
         let mut words = Vec::new();
         let mut alignment = Vec::new();
         for (s, i) in trace.into_iter().rev() {
@@ -400,12 +447,12 @@ impl KaldiLattice {
             }
             alignment.extend(ids);
         }
-        alignment.extend(&self.states[best.1].0.as_ref().unwrap().2);
+        alignment.extend(&self.states[last].0.as_ref().unwrap().2);
         Ok((words, alignment))
     }
 
     #[pyo3(signature=(acoustic_scale=1.,lm_scale=1.))]
-    fn posteriors(&self, acoustic_scale: f64, lm_scale: f64) -> PyResult<Posterior> {
+    pub(crate) fn posteriors(&self, acoustic_scale: f64, lm_scale: f64) -> PyResult<Posterior> {
         Ok(self.forward_backward(acoustic_scale, lm_scale)?.0)
     }
 

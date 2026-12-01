@@ -1,6 +1,7 @@
 //! Full-posterior diagonal GMM scoring and maximum-likelihood re-estimation.
 //! Training uses f64 moments. Decoder scores follow Kaldi's float32 natural-parameter arithmetic.
 mod decoder_score;
+mod global;
 pub(crate) use decoder_score::DecoderFrame;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -298,7 +299,7 @@ impl DiagGmm {
     }
 
     #[getter]
-    fn weights(&self) -> Vec<f64> {
+    pub(crate) fn weights(&self) -> Vec<f64> {
         self.components.iter().map(|g| g.weight).collect()
     }
 
@@ -810,22 +811,18 @@ fn split_gmm_pdfs(
     pdfs.iter()
         .zip(targets)
         .map(|(pdf, target)| {
-            pdf.split_means(target.max(pdf.num_gaussians()), |mean, variance| {
-                let inverse = variance.recip() as f32;
-                let scaled_mean = (mean * f64::from(inverse)) as f32;
-                let noise = random.gaussian() * inverse.sqrt();
-                let low = (-perturb_factor).mul_add(noise, scaled_mean);
-                let high = perturb_factor.mul_add(noise, scaled_mean);
-                (
-                    f64::from(low) / f64::from(inverse),
-                    f64::from(high) / f64::from(inverse),
-                )
-            })
+            global::split(
+                pdf,
+                target.max(pdf.num_gaussians()),
+                perturb_factor,
+                &mut random,
+            )
         })
         .collect()
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    global::register(module)?;
     module.add_class::<DiagGmm>()?;
     module.add_class::<DiagGmmStats>()?;
     module.add_function(wrap_pyfunction!(split_gmm_pdfs, module)?)?;

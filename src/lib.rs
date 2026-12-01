@@ -1,8 +1,10 @@
 mod align_cli;
 mod arpa;
+mod chain_example_tools;
 mod chain_graph;
 mod chain_objective;
 mod chain_phone_lm;
+mod chain_supervision;
 mod const_arpa;
 mod const_arpa_scoring;
 mod decoder;
@@ -21,6 +23,7 @@ mod gpost;
 mod graph_eps;
 mod graph_tools;
 mod hclg;
+mod ivector;
 mod kaldi_random;
 mod lattice;
 mod lattice_decode;
@@ -28,6 +31,7 @@ mod lattice_determinize;
 mod lattice_eval;
 mod lattice_lm;
 mod lattice_oracle;
+mod lattice_phones;
 mod lattice_prune;
 mod lattice_rescore;
 mod lda;
@@ -36,7 +40,10 @@ mod lexicon_fst;
 mod matrix;
 mod mllt;
 mod mono;
+mod online_cmvn;
+mod nnet_decode;
 mod phone_alignment;
+mod nnet_init;
 mod pitch;
 mod posterior_tools;
 mod pronunciation_hmm;
@@ -92,7 +99,9 @@ fn write_matrix(
 
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(nnet_init::init_nnet_component, module)?)?;
     module.add_function(wrap_pyfunction!(chain_phone_lm::chain_phone_lm, module)?)?;
+    module.add_function(wrap_pyfunction!(chain_supervision::make_chain_supervision, module)?)?;
     module.add_function(wrap_pyfunction!(chain_graph::build_chain_den_fst, module)?)?;
     module.add_function(wrap_pyfunction!(
         chain_graph::chain_denominator_parts,
@@ -102,6 +111,8 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         chain_graph::chain_normalization_fst,
         module
     )?)?;
+    module.add_class::<nnet_decode::_MappedLatticeDecoder>()?;
+    chain_example_tools::register(module)?;
     tdnn::register(module)?;
     gmm::register(module)?;
     module.add_function(wrap_pyfunction!(transition_io::copy_tree, module)?)?;
@@ -118,6 +129,8 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     lda_training::register(module)?;
     module.add_function(wrap_pyfunction!(equal_align::equal_alignment, module)?)?;
     mono::register(module)?;
+    online_cmvn::register(module)?;
+    ivector::register(module)?;
     module.add_class::<fmllr::FmllrStats>()?;
     module.add_class::<mllt::MlltStats>()?;
     module.add_function(wrap_pyfunction!(mllt::compose_transforms, module)?)?;

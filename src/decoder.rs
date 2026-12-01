@@ -189,9 +189,32 @@ pub(crate) enum Graph {
     Const(ConstFst<TropicalWeight>),
 }
 
-type BestPath = (Vec<Label>, Vec<Label>, bool);
+impl Graph {
+    pub(crate) fn load(graph: &[u8]) -> PyResult<Self> {
+        if graph.get(8..14) == Some(b"vector") {
+            Ok(Graph::Vector(VectorFst::load(graph).map_err(invalid)?))
+        } else {
+            Ok(Graph::Const(ConstFst::load(graph).map_err(invalid)?))
+        }
+    }
+}
 
-#[pyclass(frozen)]
+pub(crate) fn phone_starts(transitions: &[crate::align_cli::Transition]) -> Vec<u32> {
+    transitions
+        .iter()
+        .map(|t| {
+            if t.hmm_state == 0 && !t.self_loop {
+                t.phone as u32
+            } else {
+                0
+            }
+        })
+        .collect()
+}
+
+pub(crate) type BestPath = (Vec<Label>, Vec<Label>, bool);
+
+#[pyclass]
 pub(crate) struct _GmmDecoder {
     pub(crate) pdfs: Vec<DiagGmm>,
     pub(crate) transition_pdfs: Vec<usize>,
@@ -201,64 +224,80 @@ pub(crate) struct _GmmDecoder {
     faster_buckets: AtomicUsize,
 }
 
-impl _GmmDecoder {
-    fn search<F: ExpandedFst<TropicalWeight>>(
+impl Graph {
+    pub(crate) fn best(
         &self,
-        graph: &F,
-        features: Matrix,
+        frames: usize,
+        acoustic: impl FnMut(usize, Label) -> PyResult<f64>,
         options: &SearchOptions,
         hash_ratio: f32,
+        buckets: &AtomicUsize,
     ) -> PyResult<Option<BestPath>> {
-        if features.rows == 0 {
-            return Ok(None);
+        match self {
+            Self::Vector(g) => search(g, frames, acoustic, options, hash_ratio, buckets),
+            Self::Const(g) => search(g, frames, acoustic, options, hash_ratio, buckets),
         }
-        let Some(start) = graph.start() else {
+    }
+}
+
+fn search<F: ExpandedFst<TropicalWeight>>(
+    graph: &F,
+    frames: usize,
+    mut acoustic: impl FnMut(usize, Label) -> PyResult<f64>,
+    options: &SearchOptions,
+    hash_ratio: f32,
+    buckets: &AtomicUsize,
+) -> PyResult<Option<BestPath>> {
+    if frames == 0 {
+        return Ok(None);
+    }
+    let Some(start) = graph.start() else {
+        return Ok(None);
+    };
+    let mut bucket_count = buckets.load(Ordering::Relaxed);
+    let mut active = Tokens::new(bucket_count);
+    active.insert(
+        start,
+        Token {
+            cost: 0.0,
+            trace: None,
+            eps_steps: 0,
+        },
+    );
+    active.epsilon_closure(graph, f64::from(f32::MAX))?;
+    let mut costs = Vec::new();
+    for frame_index in 0..frames {
+        let Some((state, best)) = active
+            .indices()
+            .map(|i| &active.entries[i])
+            .min_by(|a, b| a.1.cost.total_cmp(&b.1.cost))
+        else {
             return Ok(None);
         };
-        let mut bucket_count = self.faster_buckets.load(Ordering::Relaxed);
-        let mut active = Tokens::new(bucket_count);
-        active.insert(
-            start,
-            Token {
-                cost: 0.0,
-                trace: None,
-                eps_steps: 0,
-            },
-        );
-        active.epsilon_closure(graph, f64::from(f32::MAX))?;
-        let mut score_cache = vec![f32::NAN; self.pdfs.len()];
-        let mut decoder_frame = DecoderFrame::default();
-        let mut scratch = Vec::new();
-        let mut costs = Vec::new();
-        for frame in features.data.chunks_exact(features.cols) {
-            decoder_frame.set(frame)?;
-            score_cache.fill(f32::NAN);
-            let mut acoustic = |label: Label| -> PyResult<f64> {
-                let &pdf = self
-                    .transition_pdfs
-                    .get(label as usize - 1)
-                    .ok_or_else(|| invalid("graph transition ID outside acoustic model"))?;
-                if score_cache[pdf].is_nan() {
-                    score_cache[pdf] = -options.acoustic_scale
-                        * self.pdfs[pdf].decoder_score(&decoder_frame, &mut scratch, -1.)?;
-                }
-                Ok(f64::from(score_cache[pdf]))
-            };
-
-            let Some((state, best)) = active
-                .indices()
-                .map(|i| &active.entries[i])
-                .min_by(|a, b| a.1.cost.total_cmp(&b.1.cost))
-            else {
-                return Ok(None);
-            };
-            costs.clear();
-            // FasterDecoder ranks BaseFloat copies for the active limits and
-            // keeps the winning token's original double cost for the beam.
-            costs.extend(active.entries.iter().map(|(_, t)| f64::from(t.cost as f32)));
-            let (cutoff, beam) = options.cutoffs(&mut costs, best.cost);
-            let beam = f64::from(beam as f32);
-            let mut next_cutoff = f64::INFINITY;
+        costs.clear();
+        // FasterDecoder ranks BaseFloat copies for the active limits and
+        // keeps the winning token's original double cost for the beam.
+        costs.extend(active.entries.iter().map(|(_, t)| f64::from(t.cost as f32)));
+        let (cutoff, beam) = options.cutoffs(&mut costs, best.cost);
+        let beam = f64::from(beam as f32);
+        let mut next_cutoff = f64::INFINITY;
+        for arc in graph
+            .get_trs(*state)
+            .map_err(invalid)?
+            .trs()
+            .iter()
+            .filter(|a| a.ilabel != 0)
+        {
+            let cost =
+                best.cost + f64::from(*arc.weight.value()) + acoustic(frame_index, arc.ilabel)?;
+            next_cutoff = next_cutoff.min(cost + beam);
+        }
+        bucket_count = bucket_count.max((active.entries.len() as f32 * hash_ratio) as usize);
+        let mut next = Tokens::new(bucket_count);
+        for (state, token) in active.indices().map(|i| &active.entries[i]) {
+            if token.cost >= cutoff {
+                continue;
+            }
             for arc in graph
                 .get_trs(*state)
                 .map_err(invalid)?
@@ -266,70 +305,83 @@ impl _GmmDecoder {
                 .iter()
                 .filter(|a| a.ilabel != 0)
             {
-                let cost = best.cost + f64::from(*arc.weight.value()) + acoustic(arc.ilabel)?;
-                next_cutoff = next_cutoff.min(cost + beam);
-            }
-            bucket_count = bucket_count.max((active.entries.len() as f32 * hash_ratio) as usize);
-            let mut next = Tokens::new(bucket_count);
-            for (state, token) in active.indices().map(|i| &active.entries[i]) {
-                if token.cost >= cutoff {
-                    continue;
-                }
-                for arc in graph
-                    .get_trs(*state)
-                    .map_err(invalid)?
-                    .trs()
-                    .iter()
-                    .filter(|a| a.ilabel != 0)
-                {
-                    let cost = token.cost + f64::from(*arc.weight.value()) + acoustic(arc.ilabel)?;
-                    if cost < next_cutoff {
-                        next_cutoff = next_cutoff.min(cost + beam);
-                        next.offer(arc, cost, token);
-                    }
+                let cost = token.cost
+                    + f64::from(*arc.weight.value())
+                    + acoustic(frame_index, arc.ilabel)?;
+                if cost < next_cutoff {
+                    next_cutoff = next_cutoff.min(cost + beam);
+                    next.offer(arc, cost, token);
                 }
             }
-            next.epsilon_closure(graph, next_cutoff)?;
-            active = next;
         }
+        next.epsilon_closure(graph, next_cutoff)?;
+        active = next;
+    }
 
-        let mut best_final = None;
-        let mut best_partial = None;
-        self.faster_buckets
-            .fetch_max(bucket_count, Ordering::Relaxed);
-        for (state, token) in active.indices().map(|i| &active.entries[i]) {
-            if best_partial.is_none_or(|(cost, _)| token.cost < cost) {
-                best_partial = Some((token.cost, token));
-            }
-            if let Some(weight) = graph.final_weight(*state).map_err(invalid)? {
-                let cost = token.cost + f64::from(*weight.value());
-                if cost.is_finite() && best_final.is_none_or(|(c, _)| cost < c) {
-                    best_final = Some((cost, token));
-                }
+    let mut best_final = None;
+    let mut best_partial = None;
+    buckets.fetch_max(bucket_count, Ordering::Relaxed);
+    for (state, token) in active.indices().map(|i| &active.entries[i]) {
+        if best_partial.is_none_or(|(cost, _)| token.cost < cost) {
+            best_partial = Some((token.cost, token));
+        }
+        if let Some(weight) = graph.final_weight(*state).map_err(invalid)? {
+            let cost = token.cost + f64::from(*weight.value());
+            if cost.is_finite() && best_final.is_none_or(|(c, _)| cost < c) {
+                best_final = Some((cost, token));
             }
         }
-        let reached_final = best_final.is_some();
-        if !reached_final && !options.allow_partial {
-            return Ok(None);
+    }
+    let reached_final = best_final.is_some();
+    if !reached_final && !options.allow_partial {
+        return Ok(None);
+    }
+    let Some((_, token)) = best_final.or(best_partial) else {
+        return Ok(None);
+    };
+    let mut words = Vec::new();
+    let mut transitions = Vec::with_capacity(frames);
+    let mut trace = token.trace.as_deref();
+    while let Some(link) = trace {
+        if link.word != 0 {
+            words.push(link.word);
         }
-        let Some((_, token)) = best_final.or(best_partial) else {
-            return Ok(None);
-        };
-        let mut words = Vec::new();
-        let mut transitions = Vec::with_capacity(features.rows);
-        let mut trace = token.trace.as_deref();
-        while let Some(link) = trace {
-            if link.word != 0 {
-                words.push(link.word);
-            }
-            if link.transition != 0 {
-                transitions.push(link.transition);
-            }
-            trace = link.previous.as_deref();
+        if link.transition != 0 {
+            transitions.push(link.transition);
         }
-        words.reverse();
-        transitions.reverse();
-        Ok(Some((words, transitions, reached_final)))
+        trace = link.previous.as_deref();
+    }
+    words.reverse();
+    transitions.reverse();
+    Ok(Some((words, transitions, reached_final)))
+}
+
+impl _GmmDecoder {
+    pub(crate) fn acoustic_costs<'a>(
+        &'a self,
+        features: &'a Matrix,
+    ) -> impl FnMut(usize, u32) -> PyResult<f32> + 'a {
+        let mut score_cache = vec![f32::NAN; self.pdfs.len()];
+        let mut decoder_frame = DecoderFrame::default();
+        let mut scratch = Vec::new();
+        let mut last_frame = None;
+        move |frame, label| {
+            if last_frame != Some(frame) {
+                decoder_frame
+                    .set(&features.data[frame * features.cols..(frame + 1) * features.cols])?;
+                score_cache.fill(f32::NAN);
+                last_frame = Some(frame);
+            }
+            let pdf = *self
+                .transition_pdfs
+                .get(label as usize - 1)
+                .ok_or_else(|| invalid("graph transition ID outside acoustic model"))?;
+            if score_cache[pdf].is_nan() {
+                score_cache[pdf] =
+                    -self.pdfs[pdf].decoder_score(&decoder_frame, &mut scratch, -1.)?;
+            }
+            Ok(score_cache[pdf])
+        }
     }
 }
 
@@ -345,25 +397,12 @@ impl _GmmDecoder {
             );
             let transitions = input.transitions(0., 0.)?;
             let transition_pdfs: Vec<_> = transitions.iter().map(|t| t.pdf).collect();
-            let phone_starts = transitions
-                .iter()
-                .map(|t| {
-                    if t.hmm_state == 0 && !t.self_loop {
-                        t.phone as u32
-                    } else {
-                        0
-                    }
-                })
-                .collect();
+            let phone_starts = phone_starts(&transitions);
             let pdfs = input.pdfs()?;
             if transition_pdfs.iter().any(|&p| p >= pdfs.len()) {
                 return Err(invalid("transition references missing acoustic pdf"));
             }
-            let graph = if graph.get(8..14) == Some(b"vector") {
-                Graph::Vector(VectorFst::load(graph).map_err(invalid)?)
-            } else {
-                Graph::Const(ConstFst::load(graph).map_err(invalid)?)
-            };
+            let graph = Graph::load(graph)?;
             Ok(Self {
                 pdfs,
                 transition_pdfs,
@@ -372,6 +411,12 @@ impl _GmmDecoder {
                 faster_buckets: AtomicUsize::new(1000),
             })
         })
+    }
+
+    fn set_graph(&mut self, py: Python<'_>, graph: &[u8]) -> PyResult<()> {
+        self.graph = py.detach(|| Graph::load(graph))?;
+        self.faster_buckets.store(1000, Ordering::Relaxed);
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -441,10 +486,14 @@ impl _GmmDecoder {
                 acoustic_scale,
                 allow_partial,
             };
-            match &self.graph {
-                Graph::Vector(g) => self.search(g, matrix, &options, hash_ratio),
-                Graph::Const(g) => self.search(g, matrix, &options, hash_ratio),
-            }
+            let mut acoustic = self.acoustic_costs(&matrix);
+            self.graph.best(
+                matrix.rows,
+                |frame, label| Ok(f64::from(acoustic(frame, label)? * acoustic_scale)),
+                &options,
+                hash_ratio,
+                &self.faster_buckets,
+            )
         })
     }
 }

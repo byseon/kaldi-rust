@@ -1,6 +1,6 @@
 # Run a Kaldi recipe
 
-For a wheel-only run, start with **mini LibriSpeech**. Its data preparation, GMM training, graph building, alignment and decoding through stage 8 have a recorded reproduction. The launcher resolves Kaldi command names against the selected wheel and records missing commands and output checks in the work directory. Stage 9 of the upstream driver requires additional nnet3/chain commands. [Wheel results and reproduction details](mini-librispeech.md)
+For a wheel-only run, start with **mini LibriSpeech**. Its data preparation, GMM training, graph building, alignment and decoding through stage 8 have a recorded reproduction. The launcher resolves Kaldi command names against the selected wheel and records missing commands and output checks in the work directory. For the six-layer chain2 TDNN, use the [CPU training and decoding recipe](../egs/mini_librispeech/chain2/README.md). [Wheel results and reproduction details](mini-librispeech.md)
 
 From the kaldi-rust checkout, point `KALDI_ROOT` at the upstream source. For a new source tree, run these once.
 
@@ -24,7 +24,7 @@ Add `--features-only` and choose a fresh work directory for a shorter first run.
 python tools/kaldi_recipe.py commands
 ```
 
-The pinned upstream Makefiles declare 518 names, including conditional build targets. CMake adds `apply-cmvn-online-cuda`, bringing the combined inventory to 519. Version 0.1.0a4 installed 84 original names. Version 0.1.0a5 installs 121. The [command inventory](kaldi-commands.md) lists every missing program by directory. Regenerate it with `commands --format markdown` or use `commands --missing` for tab-separated results. The wheel also ships separate OpenFst and project-specific commands.
+The pinned upstream Makefiles declare 518 names, including conditional build targets. CMake adds `apply-cmvn-online-cuda`, bringing the combined inventory to 519. Version 0.1.0a4 installed 84 original names. Version 0.1.0a5 installed 121. Version 0.1.0a6 installs 151, leaving 368. The [command inventory](kaldi-commands.md) lists every missing program by directory. Regenerate it with `commands --format markdown` or use `commands --missing` for tab-separated results. The wheel also ships separate OpenFst and project-specific commands.
 
 Command names measure packaging coverage. The [nnet3 model tools](../src/tdnn/README.md) handle the basic spliced affine/ReLU/affine TDNN used by the example. The pitch commands process complete recordings, and `lattice-oracle --write-lattices` extracts paths from acyclic lattices. Individual recipes may require other models or options. In a guard test, a native Kaldi installation was on PATH while two wheel launchers were hidden. The feature stage exited with code 1 and recorded both missing commands, `compute-mfcc-feats` and `copy-feats`.
 

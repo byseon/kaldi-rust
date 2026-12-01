@@ -1,11 +1,14 @@
 """Kaldi raw model commands for the CPU spliced affine/ReLU/affine network."""
 import argparse
+from contextlib import ExitStack
 from concurrent.futures import ThreadPoolExecutor
 import math
 import sys
 
 from . import ChainTdnn, _native
-from .feature_cli import iter_matrices, matrix_writer
+from .feature_cli import _matrix_archive_writer, _objects
+from .nnet_stacked_tools import raw_model
+from .nnet_forward import score_options, scorer, validate_inputs, with_ivectors
 from .phone_cli import _float32
 from .training_cli import _read, _write
 
@@ -15,8 +18,7 @@ def compute_main(argv=None):
     p.add_argument("--apply-exp", choices=("true", "false"), default="false")
     p.add_argument("--use-gpu", choices=("no", "optional"), default="no")
     p.add_argument("--use-priors", choices=("true", "false"), default="false")
-    p.add_argument("--frame-subsampling-factor", type=int, default=1)
-    p.add_argument("--frames-per-chunk", type=int, default=50)
+    score_options(p)
     p.add_argument("--acoustic-scale", type=float, default=1.)
     p.add_argument("raw_nnet")
     p.add_argument("features")
@@ -24,20 +26,24 @@ def compute_main(argv=None):
     a = p.parse_args(argv)
     if min(a.frame_subsampling_factor, a.frames_per_chunk) < 1 or not math.isfinite(a.acoustic_scale):
         p.error("frame counts must be positive and the acoustic scale must be finite")
-    if a.use_priors == "true":
-        _, model, priors = _load_am(a.raw_nnet)
-    else:
-        model, priors = ChainTdnn.from_bytes(_read(a.raw_nnet)), None
+    body = _read(a.raw_nnet)
+    use_priors = a.use_priors == "true"
+    if use_priors:
+        _, body = _split_am(body)
+    _, ivector_dim, score = scorer(body, use_priors)
+    validate_inputs(a, p, ivector_dim)
     done = failed = 0
-    with matrix_writer(a.output) as write:
-        for key, rows in iter_matrices(a.features):
-            if not rows:
-                print(f"Zero-length utterance: {key}", file=sys.stderr)
+    with ExitStack() as stack:
+        write = stack.enter_context(_matrix_archive_writer(a.output))
+        jobs = ((key, None, obj) for key, obj in _objects(a.features))
+        for key, _, features, ivector, online in with_ivectors(stack, a, jobs):
+            if features is None or _native._feature_shape(features)[0] == 0:
+                print(f"Empty feature sequence or missing i-vector for {key}", file=sys.stderr)
                 failed += 1
                 continue
-            scores = model.compute(rows, a.frame_subsampling_factor, a.frames_per_chunk,
-                                   a.acoustic_scale, a.apply_exp == "true", priors)
-            write(key, scores)
+            write(key, score(features, a.frame_subsampling_factor, a.frames_per_chunk,
+                             ivector, online, a.online_ivector_period, a.acoustic_scale,
+                             a.apply_exp == "true"))
             done += 1
     print(f"Done {done} utterances, failed for {failed}", file=sys.stderr)
     return 0 if done else 1
@@ -82,19 +88,23 @@ def copy_main(argv=None):
     p = argparse.ArgumentParser(prog="nnet3-copy", description=__doc__, allow_abbrev=False)
     _copy_options(p)
     a = p.parse_args(argv)
-    model = ChainTdnn.from_bytes(_read(a.input))
+    model = raw_model(_read(a.input))
     _modify(a, p, model)
     _write(a.output, model.to_bytes(a.binary == "true"))
 
 
-def _load_am(name):
-    data = _read(name)
+def _split_am(data):
     trans = _native.copy_transition_model(data, True)
     if data.startswith(b"\0B"):
         # Binary transition lengths are determined by parsing their encoded fields.
         body = b"\0B" + data[len(trans):]
     else:
         body = data.split(b"</TransitionModel>", 1)[1].lstrip()
+    return trans, body
+
+
+def _load_am(name):
+    trans, body = _split_am(_read(name))
     model, priors = _native._tdnn_read_am(body)
     return trans, model, priors
 
@@ -118,8 +128,16 @@ def am_init_main(argv=None):
         trans = _native._tdnn_tree_transitions(_read(tree), _read(topo).decode(), True)
     else:
         p.error("expected a transition model, or a binary tree and text topology")
-    model = ChainTdnn.from_bytes(_read(a.raw_nnet))
-    _write_am(a.output, trans, model, [], a.binary == "true")
+    raw = _read(a.raw_nnet)
+    if a.binary == "true" and raw.startswith(b"\0B"):
+        import struct
+        model = _native._FeedForwardNnet(raw)
+        contexts = (b"<LeftContext> " + struct.pack("<Bi", 4, model.left_context) +
+                    b"<RightContext> " + struct.pack("<Bi", 4, model.right_context))
+        _write(a.output, trans + raw[2:] + contexts + b"<Priors> FV " + struct.pack("<Bi", 4, 0))
+    else:
+        model = ChainTdnn.from_bytes(raw)
+        _write_am(a.output, trans, model, [], a.binary == "true")
 
 
 def am_copy_main(argv=None):
@@ -163,7 +181,7 @@ def info_main(argv=None):
     p = argparse.ArgumentParser(prog="nnet3-info", description=__doc__, allow_abbrev=False)
     p.add_argument("raw_nnet")
     a = p.parse_args(argv)
-    sys.stdout.write(ChainTdnn.from_bytes(_read(a.raw_nnet))._info())
+    sys.stdout.write(raw_model(_read(a.raw_nnet))._info())
 
 
 def am_info_main(argv=None):
@@ -199,10 +217,10 @@ def average_main(argv=None):
     def read_group(group):
         # Native Kaldi sums one strided subset per reader, then sums the groups.
         path, weight = group[0]
-        result = ChainTdnn.from_bytes(_read(path))
+        result = raw_model(_read(path))
         result._scale(weight)
         for path, weight in group[1:]:
-            result._add_model(ChainTdnn.from_bytes(_read(path)), weight)
+            result._add_model(raw_model(_read(path)), weight)
         return result
 
     if threads == 1:

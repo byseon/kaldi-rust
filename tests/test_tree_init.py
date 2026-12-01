@@ -20,6 +20,17 @@ def tree_stats():
 
 
 class InitTreeTest(unittest.TestCase):
+    def test_subsampled_chain_preserves_phones_and_repeated_frames(self):
+        old, _ = _native.initialize_mono(TOPO, 1)
+        chain_topology = TOPO.replace("<PdfClass> 0", "<ForwardPdfClass> 0 <SelfLoopPdfClass> 1")
+        model, tree = _native.initialize_mono(chain_topology, 1)
+        converter = _native.AlignmentConverter(old, model, tree)
+        # The second phone lasts one frame. Subsampling must borrow time from its neighbor.
+        old_ids = [1, 1, 1, 1, 1, 2, 4]
+        self.assertEqual(converter.convert(old_ids, True, 3, False), [2, 1, 4])
+        self.assertEqual(len(converter.convert(old_ids, True, 3, True)), len(old_ids))
+        self.assertIsNone(converter.convert([2, 4], True, 3, False))
+
     def test_empty_leaf_global_moments_and_conversion(self):
         mono, tree = _native.initialize_mono(TOPO, 1)
         model, occs = _native.initialize_tree_model(tree, tree_stats(), TOPO, 0.01, True)

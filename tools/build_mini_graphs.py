@@ -89,7 +89,8 @@ def build(args):
         graph = exp/"graph_tgsmall"
         t = time.monotonic()
         with (exp/"mkgraph.log").open("w") as log:
-            subprocess.run(["bash",script,lang,exp,graph], cwd=work, env=env,
+            opts = [] if args.self_loop_scale is None else ["--self-loop-scale", str(args.self_loop_scale)]
+            subprocess.run(["bash",script,*opts,lang,exp,graph], cwd=work, env=env,
                            stdout=log,stderr=subprocess.STDOUT,check=True)
         path = graph/"HCLG.fst"
         with path.open("rb") as fst:
@@ -115,5 +116,6 @@ if __name__ == "__main__":
     p.add_argument("--lexicon", type=Path, required=True, help="Rust-compiled L_disambig.fst")
     p.add_argument("--arpa", type=Path, required=True, help="source trigram ARPA, optionally gzipped")
     p.add_argument("--model", type=Path, action="append", required=True, help="Rust-trained experiment")
+    p.add_argument("--self-loop-scale", type=float, help="use 1.0 for a chain decoding graph")
     p.add_argument("--work", type=Path, required=True, help="new directory without cached graphs")
     build(p.parse_args())

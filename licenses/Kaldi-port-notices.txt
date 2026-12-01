@@ -251,6 +251,46 @@ Copyright      2015    Johns Hopkins University (author: Daniel Povey)
 src/nnet3/nnet-chain-example.cc
 Copyright      2015    Johns Hopkins University (author: Daniel Povey)
 
+src/chainbin/nnet3-chain-copy-egs.cc
+Copyright 2012-2015  Johns Hopkins University (author:  Daniel Povey)
+2014-2017  Vimal Manohar
+2016  Gaofeng Cheng
+2017  Pegah Ghahremani
+
+src/chainbin/nnet3-chain-get-egs.cc
+Copyright      2015  Johns Hopkins University (author:  Daniel Povey)
+
+src/chainbin/nnet3-chain-shuffle-egs.cc
+Copyright 2012-2015  Johns Hopkins University (author:  Daniel Povey)
+2014  Vimal Manohar
+
+src/chainbin/nnet3-chain-merge-egs.cc
+Copyright 2012-2015  Johns Hopkins University (author:  Daniel Povey)
+2014  Vimal Manohar
+
+src/chainbin/nnet3-chain-acc-lda-stats.cc
+Copyright 2015  Johns Hopkins University (author: Daniel Povey)
+
+src/chainbin/nnet3-chain-combine2.cc
+Copyright 2012-2015  Johns Hopkins University (author:  Daniel Povey)
+2017  Yiming Wang
+2019   Srikanth Madikeri (Idiap Research Institute)
+
+src/nnet2bin/nnet-get-feature-transform.cc
+Copyright 2013  Johns Hopkins University (author: Daniel Povey)
+
+src/nnet3/nnet-example-utils.cc
+Copyright 2012-2015    Johns Hopkins University (author: Daniel Povey)
+2014    Vimal Manohar
+
+src/nnet3/nnet-example.cc
+Copyright 2012-2015    Johns Hopkins University (author: Daniel Povey)
+2014    Vimal Manohar
+
+src/nnet3bin/nnet3-show-progress.cc
+Copyright 2015 Johns Hopkins University (author:  Daniel Povey)
+2015 Xingyu Na
+
 src/bin/align-text.cc
 Copyright 2014  Guoguo Chen
 
@@ -320,6 +360,22 @@ Copyright 2012-2015  Johns Hopkins University (author:  Daniel Povey)
 src/nnet3bin/nnet3-compute.cc
 Copyright 2012-2015   Johns Hopkins University (author: Daniel Povey)
 2015   Vimal Manohar
+
+src/nnet3bin/nnet3-latgen-faster.cc
+Copyright 2012-2015   Johns Hopkins University (author: Daniel Povey)
+2014   Guoguo Chen
+
+src/nnet3bin/nnet3-latgen-faster-parallel.cc
+Copyright 2012-2016   Johns Hopkins University (author: Daniel Povey)
+2014   Guoguo Chen
+
+src/nnet3/nnet-normalize-component.cc
+Copyright 2015-2017   Johns Hopkins University (author: Daniel Povey)
+2015   Guoguo Chen, Daniel Galvez
+
+src/nnet3/nnet-chain-training.cc
+Copyright 2015   Johns Hopkins University (author: Daniel Povey)
+2016   Xiaohui Zhang
 
 Oracle lattice scoring
 ----------------------
@@ -458,3 +514,83 @@ Copyright 2013        Pegah Ghahremani
 
 src/bin/copy-tree.cc
 Copyright 2009-2011 Microsoft Corporation
+
+src/bin/est-pca.cc
+Copyright      2014  Johns Hopkins University  (author: Daniel Povey)
+
+src/bin/matrix-sum.cc
+Copyright  2012-2014  Johns Hopkins University (author: Daniel Povey)
+2014  Vimal Manohar
+
+src/chainbin/chain-get-supervision.cc
+Copyright      2015  Johns Hopkins University (author:  Daniel Povey)
+
+src/gmmbin/gmm-global-acc-stats.cc
+Copyright 2009-2011  Microsoft Corporation;  Saarland University
+
+src/gmmbin/gmm-global-est.cc
+Copyright 2009-2011  Saarland University;  Microsoft Corporation
+
+src/gmmbin/gmm-global-get-post.cc
+Copyright 2009-2011   Saarland University;  Microsoft Corporation
+2013-2014   Johns Hopkins University (author: Daniel Povey)
+
+src/gmmbin/gmm-global-init-from-feats.cc
+Copyright 2013   Johns Hopkins University (author: Daniel Povey)
+
+src/gmmbin/gmm-global-sum-accs.cc
+Copyright 2009-2011  Saarland University;  Microsoft Corporation
+
+src/gmmbin/gmm-global-to-fgmm.cc
+Copyright 2009-2011  Microsoft Corporation
+
+src/gmmbin/gmm-gselect.cc
+Copyright 2009-2011   Saarland University;  Microsoft Corporation
+2013   Johns Hopkins University (author: Daniel Povey)
+
+src/ivector/ivector-extractor.cc
+Copyright 2013     Daniel Povey
+2015     David Snyder
+
+src/ivectorbin/ivector-extractor-acc-stats.cc
+Copyright 2013  Daniel Povey
+
+src/ivectorbin/ivector-extractor-est.cc
+Copyright 2013  Daniel Povey
+
+src/ivectorbin/ivector-extractor-init.cc
+Copyright 2013  Daniel Povey
+
+src/ivectorbin/ivector-extractor-sum-accs.cc
+Copyright 2013  Daniel Povey
+
+src/latbin/lattice-1best.cc
+Copyright 2009-2012  Stefan Kombrink  Johns Hopkins University (Author: Daniel Povey)
+2018       Music Technology Group, Universitat Pompeu Fabra (Rong Gong)
+
+src/latbin/lattice-align-phones.cc
+Copyright 2012-2013  Johns Hopkins University (Author: Daniel Povey)
+
+src/latbin/lattice-prune.cc
+Copyright 2009-2013  Microsoft Corporation
+Johns Hopkins University (author: Daniel Povey)
+
+src/nnet3/natural-gradient-online.cc
+Copyright 2013   Johns Hopkins University (author: Daniel Povey)
+
+src/nnet3/nnet-chain-training2.cc
+Copyright      2015    Johns Hopkins University (author: Daniel Povey)
+2016    Xiaohui Zhang
+2019    Idiap Research Institute (author: Srikanth Madikeri)
+
+src/nnet3bin/nnet3-init.cc
+Copyright 2012-2015  Johns Hopkins University (author:  Daniel Povey)
+
+src/online2/online-ivector-feature.cc
+Copyright 2014  Daniel Povey
+
+src/online2bin/apply-cmvn-online.cc
+Copyright      2014  Johns Hopkins University (author: Daniel Povey)
+
+src/online2bin/ivector-extract-online2.cc
+Copyright 2014  Johns Hopkins University (author: Daniel Povey)

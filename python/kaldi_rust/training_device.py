@@ -19,7 +19,7 @@ class DeviceRequest:
     torch_device: str | None
 
 
-def device_request(parser, args):
+def device_request(parser, args, *, stacked=False):
     if args.use_gpu == "wait":
         parser.error("--use-gpu=wait is unsupported; use yes to require a GPU or optional to allow CPU")
     if args.use_gpu == "no" and (args.gpu_backend or args.torch_device):
@@ -27,6 +27,8 @@ def device_request(parser, args):
     if args.torch_device and args.gpu_backend == "wgpu":
         parser.error("--torch-device requires the torch backend")
     mode = args.use_gpu or ("yes" if args.gpu_backend or args.torch_device else "no")
+    if stacked and mode == "yes":
+        parser.error("the stacked-network trainer is CPU-only")
     backend = args.gpu_backend or ("torch" if args.torch_device else "wgpu")
     return DeviceRequest(mode, backend, args.torch_device)
 
@@ -75,11 +77,13 @@ def _configure_torch(net, requested):
     return label
 
 
-def configure_device(net, request):
+def configure_device(net, request, *, stacked=False):
     """Return report fields and record the actual device on stderr."""
     backend, device = "Rust CPU", "cpu"
     if request is not None and request.mode != "no":
         try:
+            if stacked:
+                raise _DeviceUnavailable("the stacked-network trainer is CPU-only")
             if request.backend == "wgpu":
                 try:
                     device = net._use_wgpu()
@@ -93,7 +97,7 @@ def configure_device(net, request):
             if request.mode != "optional":
                 raise
             print(f"{request.backend} unavailable: {exc}. Falling back to CPU.", file=sys.stderr)
-    if backend == "Rust CPU":
+    if backend == "Rust CPU" and not stacked:
         net._use_cpu()
     print(f"Training device: {backend} ({device})", file=sys.stderr)
     return {"backend": f"{backend} LF-MMI TDNN", "device": device}

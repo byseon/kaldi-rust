@@ -11,7 +11,7 @@ kaldi-rust-train-chain /path/to/s5 exp/wgpu --gpu-backend wgpu --limit 8 --epoch
 kaldi-rust-train-chain /path/to/s5 exp/torch --gpu-backend torch --limit 8 --epochs 2
 ```
 
-Native wgpu selects a hardware Metal or Vulkan adapter. PyTorch selects CUDA when available, then MPS. Choose explicitly with `--torch-device cuda` or `--torch-device mps`. Both backends use float32 matrix products for network forward propagation and gradients. Graph forward–backward, frame weights, clipping, and application of parameter updates run on CPU. Models use the same Kaldi raw format on all devices.
+Native wgpu selects a hardware Metal or Vulkan adapter. PyTorch selects CUDA when available, then MPS. Choose explicitly with `--torch-device cuda` or `--torch-device mps`. Both backends use float32 matrix products for network forward propagation and gradients. Graph forward–backward, frame weights, clipping, and application of parameter updates run on CPU. Models use the same Kaldi raw format on all devices. The stacked-network `--optimizer=sgd` implementation uses CPU.
 
 On an Apple M4 Pro, the two commands above each processed 8,675 frames per epoch from the same eight recordings. Both finished at −0.92805229 LF-MMI per frame after reloading the raw model, within 1e-9 of the CPU run. Both also trained from unmerged examples and with the two Kaldi-style minibatch commands. MFA loaded each GPU-trained model with its matching monophone archive and produced the same five word intervals and 14 phone intervals on the walkthrough recording. Hardware verification covered native Metal and PyTorch MPS. CUDA and Vulkan need separate hardware checks.
 

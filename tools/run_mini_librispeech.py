@@ -307,9 +307,10 @@ def run(args):
     projection_compat = args.backend == "reference" and openfst_projection(
         guard, [source / "tools/openfst/bin/fstproject", bin_dir / "fstproject", shutil.which("fstproject")])
     # Some recipe subprocesses source path.sh a second time.
+    fst_path = '"$KALDI_ROOT/tools/openfst/bin":' if args.backend == 'reference' else ''
     (recipe / "path.sh").write_text(
         f"export KALDI_ROOT={root}\n"
-        f'export PATH={shlex.quote(str(guard))}:"$PWD/utils":"$PWD":"$KALDI_ROOT/tools/openfst/bin":'
+        f'export PATH={shlex.quote(str(guard))}:"$PWD/utils":"$PWD":{fst_path}'
         f'{shlex.quote(str(args.bin_dir.resolve()))}:"$PATH"\n'
         'export LC_ALL=C PYTHONUNBUFFERED=1\n')
     runner = "run.pl" if args.max_jobs is None else f"run.pl --max-jobs-run {args.max_jobs}"
@@ -349,6 +350,10 @@ def run(args):
                "--lm-url", "https://www.openslr.org/resources/11"]
     if resume:
         command += ["--stage", str(args.resume_stage)]
+    else:
+        # Record the input identity before launching a long GMM run, so an
+        # interrupted process can verify its artifacts and resume at stage 3–7.
+        (work / "result.json").write_text(json.dumps({**summary, "exit_code": None}, indent=2) + "\n")
     with (attempt / "run.log").open("wb") as log:
         proc = subprocess.run(command, cwd=recipe, stdout=log, stderr=subprocess.STDOUT,
                               env={**os.environ, "OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1"})

@@ -1,0 +1,3 @@
+# Stacked Kaldi TDNN
+
+The CPU backend executes the configured time offsets for each output. Mini LibriSpeech supplies high-resolution MFCCs, a speaker i-vector, a fixed input transform, six trainable TDNN layers and two output heads. The trainer differentiates the chain and auxiliary cross-entropy objectives, applies component learning rates and gradient limits, and serializes the resulting Kaldi components. `natural.rs` implements online natural-gradient preconditioning. `rectifier.rs` maintains statistics for rectifier self-repair. [Training and decoding driver](../../../tools/train_chain2_cpu.py)
