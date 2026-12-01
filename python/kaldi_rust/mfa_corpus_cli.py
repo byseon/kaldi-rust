@@ -145,11 +145,12 @@ def _rust_aligner_type(chain_path):
     return RustChainAligner
 
 
-def main():
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--chain-model", type=Path)
     parser.add_argument("-t", "--temporary_directory", type=Path)
-    options, args = parser.parse_known_args()
+    options, args = parser.parse_known_args(argv)
     if options.chain_model:
         options_parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
         options_parser.add_argument("--frame_shift", "--frame-shift", type=float, default=10.)
@@ -161,7 +162,7 @@ def main():
         print("--chain-model PATH    Score MFA transcript graphs with a matching mini LibriSpeech raw TDNN.")
     try:
         from .mfa_runtime import use_cli_runtime
-        use_cli_runtime("kaldi_rust.mfa_corpus_cli", sys.argv[1:])
+        use_cli_runtime("kaldi_rust.mfa_corpus_cli", argv)
         installed = version("montreal-forced-aligner")
         if installed != "3.4.4":
             sys.exit(f"This alignment backend requires montreal-forced-aligner==3.4.4, found {installed}")

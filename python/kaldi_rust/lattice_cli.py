@@ -206,14 +206,7 @@ def gmm_rescore_lattice():
     return 0 if done else 1
 
 
-def gmm_latgen_faster():
-    import sys
-
-    from .feature_cli import _objects
-    from .phone_cli import _encode
-    from .training_cli import _read
-
-    p = argparse.ArgumentParser(prog="gmm-latgen-faster", allow_abbrev=False)
+def _latgen_options(p, allow_partial):
     p.add_argument("--beam", type=float, default=16.)
     p.add_argument("--min-active", type=int, default=200)
     p.add_argument("--max-active", type=int, default=2**31-1)
@@ -226,8 +219,57 @@ def gmm_latgen_faster():
     p.add_argument("--determinize-lattice", choices=("true", "false"), default="true")
     p.add_argument("--phone-determinize", choices=("true", "false"), default="true")
     p.add_argument("--word-determinize", choices=("true", "false"), default="true")
-    p.add_argument("--allow-partial", choices=("true", "false"), default="true")
+    p.add_argument("--allow-partial", choices=("true", "false"), default=allow_partial)
     p.add_argument("--word-symbol-table")
+
+
+def _determinize_output(lattice, decoder, args):
+    if args.determinize_lattice == "true":
+        if args.phone_determinize == "true":
+            lattice = _determinize(lattice, args.lattice_beam, args.acoustic_scale,
+                                   args.delta, args.max_mem, phone_decoder=decoder)
+        if args.word_determinize == "true":
+            lattice = _determinize(lattice, args.lattice_beam, args.acoustic_scale,
+                                   args.delta, args.max_mem)
+        elif args.phone_determinize == "false":
+            lattice = lattice.compacted()
+    return lattice
+
+
+def _latgen_inputs(graph, features, model):
+    from .align_cli import _features, _graph
+    from .feature_cli import _objects
+    from .training_cli import _read
+
+    kind, colon, _ = graph.partition(":")
+    if colon and kind.split(",")[0] in {"ark", "scp"}:
+        decoder = None
+        with _features(features) as get:
+            for key, fst in _objects(graph, _graph):
+                matrix = get(key)
+                if matrix is None:
+                    import sys
+                    print(f"No features for graph {key}", file=sys.stderr)
+                    continue
+                if decoder is None:
+                    decoder = _native._GmmDecoder(model, fst)
+                else:
+                    decoder.set_graph(fst)
+                yield key, matrix, decoder
+    else:
+        decoder = _native._GmmDecoder(model, _read(graph))
+        for key, matrix in _objects(features):
+            yield key, matrix, decoder
+
+
+def gmm_latgen_faster():
+    import sys
+
+    from .phone_cli import _encode
+    from .training_cli import _read
+
+    p = argparse.ArgumentParser(prog="gmm-latgen-faster", allow_abbrev=False)
+    _latgen_options(p, allow_partial="true")
     p.add_argument("model")
     p.add_argument("graph")
     p.add_argument("features")
@@ -235,7 +277,7 @@ def gmm_latgen_faster():
     p.add_argument("words", nargs="?")
     p.add_argument("alignments", nargs="?")
     args = p.parse_args()
-    decoder = _native._GmmDecoder(_read(args.model), _read(args.graph))
+    model = _read(args.model)
     symbols = {}
     if args.word_symbol_table:
         for line in _read(args.word_symbol_table).decode().splitlines():
@@ -246,7 +288,7 @@ def gmm_latgen_faster():
         emit, text = stack.enter_context(_writer(args.output))
         words = stack.enter_context(_writer(args.words)) if args.words else None
         alignments = stack.enter_context(_writer(args.alignments)) if args.alignments else None
-        for key, obj in _objects(args.features):
+        for key, obj, decoder in _latgen_inputs(args.graph, args.features, model):
             result = decoder.raw_lattice(obj, args.acoustic_scale, args.beam, args.min_active,
                                          args.max_active, args.beam_delta, args.lattice_beam,
                                          args.allow_partial == "true", args.prune_interval)
@@ -263,15 +305,7 @@ def gmm_latgen_faster():
                         dest[0](key, _encode([(i,) for i in values], dest[1]))
                 if symbols:
                     print(key, *(symbols[n] for n in w), file=sys.stderr)
-            if args.determinize_lattice == "true":
-                if args.phone_determinize == "true":
-                    lattice = _determinize(lattice, args.lattice_beam, args.acoustic_scale,
-                                           args.delta, args.max_mem, phone_decoder=decoder)
-                if args.word_determinize == "true":
-                    lattice = _determinize(lattice, args.lattice_beam, args.acoustic_scale,
-                                           args.delta, args.max_mem)
-                elif args.phone_determinize == "false":
-                    lattice = lattice.compacted()
+            lattice = _determinize_output(lattice, decoder, args)
             emit(key, encode_lattice(lattice, text))
             done += 1
     return 0 if done else 1

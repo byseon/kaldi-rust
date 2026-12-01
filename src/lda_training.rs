@@ -269,6 +269,92 @@ impl Moments {
     }
 }
 
+impl Moments {
+    fn projection(&self, factor: f32) -> PyResult<(DMatrix<f32>, Vec<f64>, DMatrix<f64>)> {
+        let s = self;
+        let dim = s.dim;
+        let count = s.counts.iter().sum::<f64>();
+        if count <= 0. {
+            return Err(invalid("nonpositive total LDA count"));
+        }
+        let mut mean = vec![0.; dim];
+        for sum in s.sums.chunks_exact(dim) {
+            for (a, b) in mean.iter_mut().zip(sum) {
+                *a += b;
+            }
+        }
+        for x in &mut mean {
+            *x /= count;
+        }
+        let mut between = vec![0.; s.scatter.len()];
+        s.centered(1., &mut between);
+        let mut within = DMatrix::<f64>::zeros(dim, dim);
+        let mut bc = DMatrix::<f64>::zeros(dim, dim);
+        let mut idx = 0;
+        for i in 0..dim {
+            for j in 0..=i {
+                let b = between[idx] / count - mean[i] * mean[j];
+                let w = (s.scatter[idx] - between[idx]) / count;
+                bc[(i, j)] = b;
+                bc[(j, i)] = b;
+                within[(i, j)] = w;
+                within[(j, i)] = w;
+                idx += 1;
+            }
+        }
+        let chol = within
+            .clone()
+            .cholesky()
+            .or_else(|| {
+                let smooth = (1e-3_f64 * within.trace() / dim as f64) as f32;
+                for i in 0..dim {
+                    within[(i, i)] += f64::from(smooth);
+                }
+                within.cholesky()
+            })
+            .ok_or_else(|| invalid("within-class LDA covariance is not positive definite"))?;
+        let lower = chol.l();
+        let inv = lower
+            .clone()
+            .try_inverse()
+            .ok_or_else(|| invalid("cannot invert LDA Cholesky factor"))?;
+        let white = &inv * bc * inv.transpose();
+        let eig = SymmetricEigen::try_new(white, 1e-14, 1000 * dim)
+            .ok_or_else(|| invalid("LDA eigendecomposition failed to converge"))?;
+        let mut order: Vec<_> = (0..dim).collect();
+        order.sort_unstable_by(|&i, &j| {
+            eig.eigenvalues[j]
+                .abs()
+                .total_cmp(&eig.eigenvalues[i].abs())
+        });
+        let projection = eig.eigenvectors.transpose() * inv;
+        let full = DMatrix::from_fn(dim, dim, |r, c| {
+            let i = order[r];
+            let sigma = eig.eigenvalues[i].abs();
+            let scale = (((f64::from(factor) + sigma) / (1. + sigma)).sqrt()) as f32;
+            projection[(i, c)] as f32 * scale
+        });
+        Ok((full, mean, lower))
+    }
+}
+
+fn projection_rows(mat: &DMatrix<f32>, mean: &[f64], offset: bool) -> Matrix {
+    mat.row_iter()
+        .map(|r| {
+            let mut row: Vec<_> = r.iter().copied().collect();
+            if offset {
+                row.push(
+                    -row.iter()
+                        .zip(mean)
+                        .map(|(v, &m)| v * m as f32)
+                        .sum::<f32>(),
+                );
+            }
+            row
+        })
+        .collect()
+}
+
 #[pyclass(name = "_LdaStats")]
 pub(crate) struct LdaStats {
     moments: Moments,
@@ -278,12 +364,57 @@ pub(crate) struct LdaStats {
     random: crate::kaldi_random::Random,
 }
 
+impl LdaStats {
+    pub(crate) fn accumulate_pdf_rows(
+        &mut self,
+        classes: usize,
+        features: &codec::Matrix,
+        posts: Vec<Vec<(u32, f32)>>,
+    ) -> PyResult<()> {
+        if posts.len() != features.rows
+            || features.cols == 0
+            || posts
+                .iter()
+                .flatten()
+                .any(|&(label, w)| label == 0 || label as usize > classes || !w.is_finite())
+        {
+            return Err(invalid("invalid chain posterior dimensions"));
+        }
+        if self.moments.dim == 0 {
+            self.moments = Moments::new(classes, features.cols)?;
+        }
+        let s = &mut self.moments;
+        if s.classes != classes || s.dim != features.cols {
+            return Err(invalid("chain LDA dimensions changed"));
+        }
+        for (row, post) in features.data.chunks_exact(s.dim).zip(posts) {
+            let mut sum = 0.;
+            for (label, w) in post {
+                let weight = f64::from(self.random.prune(w, self.prune));
+                if weight == 0. {
+                    continue;
+                }
+                let pdf = label as usize - 1;
+                s.counts[pdf] += weight;
+                sum += weight;
+                for (moment, &x) in s.sums[pdf * s.dim..(pdf + 1) * s.dim].iter_mut().zip(row) {
+                    *moment += weight * x;
+                }
+            }
+            if sum > 0. {
+                Moments::rank_one(&mut s.scatter, row, sum);
+            }
+        }
+        Ok(())
+    }
+}
+
 type Matrix = Vec<Vec<f32>>;
 #[pymethods]
 impl LdaStats {
     #[new]
     #[pyo3(signature=(model=None,rand_prune=0.))]
-    fn new(model: Option<&[u8]>, rand_prune: f32) -> PyResult<Self> {
+    pub(crate) fn new(model: Option<&[u8]>, rand_prune: f32) -> PyResult<Self> {
         if !rand_prune.is_finite() || rand_prune < 0. {
             return Err(invalid("invalid random pruning threshold"));
         }
@@ -357,6 +488,42 @@ impl LdaStats {
             Ok(true)
         })
     }
+    fn feature_transform(
+        &self,
+        py: Python<'_>,
+        target: i32,
+        offset: bool,
+        factor: f32,
+        max_singular: f32,
+        auxiliary: bool,
+    ) -> PyResult<(Matrix, Matrix)> {
+        let dim = self.moments.dim;
+        let rows = if target <= 0 { dim } else { target as usize };
+        if dim == 0 || rows > dim || factor < 0. || !factor.is_finite() || !max_singular.is_finite()
+        {
+            return Err(invalid("invalid preconditioning transform options"));
+        }
+        py.detach(|| {
+            let (full, mean, lower) = self.moments.projection(factor)?;
+            let mut m = full.rows(0, rows).into_owned();
+            if max_singular > 0. {
+                let svd = m.clone().svd(true, true);
+                if svd.singular_values.iter().any(|&v| v > max_singular) {
+                    let clipped = svd.singular_values.map(|v| v.min(max_singular));
+                    m = svd.u.unwrap() * DMatrix::from_diagonal(&clipped) * svd.v_t.unwrap();
+                }
+            }
+            let chol = if auxiliary {
+                lower
+                    .row_iter()
+                    .map(|r| r.iter().map(|x| *x as f32).collect())
+                    .collect()
+            } else {
+                vec![]
+            };
+            Ok((projection_rows(&m, &mean, offset), chol))
+        })
+    }
     fn bytes<'py>(&self, py: Python<'py>, binary: bool) -> PyResult<Bound<'py, PyBytes>> {
         let data = py.detach(|| self.moments.serialize(binary))?;
         Ok(PyBytes::new(py, &data))
@@ -383,79 +550,8 @@ impl LdaStats {
             {
                 return Err(invalid("invalid LDA dimension or within-class factor"));
             }
-            let count = s.counts.iter().sum::<f64>();
-            if count <= 0. {
-                return Err(invalid("nonpositive total LDA count"));
-            }
-            let mut mean = vec![0.; dim];
-            for sum in s.sums.chunks_exact(dim) {
-                for (a, b) in mean.iter_mut().zip(sum) {
-                    *a += b;
-                }
-            }
-            for x in &mut mean {
-                *x /= count;
-            }
-            let mut between = vec![0.; s.scatter.len()];
-            s.centered(1., &mut between);
-            let mut within = DMatrix::<f64>::zeros(dim, dim);
-            let mut bc = DMatrix::<f64>::zeros(dim, dim);
-            let mut idx = 0;
-            for i in 0..dim {
-                for j in 0..=i {
-                    let b = between[idx] / count - mean[i] * mean[j];
-                    let w = (s.scatter[idx] - between[idx]) / count;
-                    bc[(i, j)] = b;
-                    bc[(j, i)] = b;
-                    within[(i, j)] = w;
-                    within[(j, i)] = w;
-                    idx += 1;
-                }
-            }
-            let chol = within
-                .clone()
-                .cholesky()
-                .or_else(|| {
-                    let smooth = (1e-3_f64 * within.trace() / dim as f64) as f32;
-                    for i in 0..dim {
-                        within[(i, i)] += f64::from(smooth);
-                    }
-                    within.cholesky()
-                })
-                .ok_or_else(|| invalid("within-class LDA covariance is not positive definite"))?;
-            let inv = chol
-                .l()
-                .try_inverse()
-                .ok_or_else(|| invalid("cannot invert LDA Cholesky factor"))?;
-            let white = &inv * bc * inv.transpose();
-            let eig = SymmetricEigen::try_new(white, 1e-14, 1000 * dim)
-                .ok_or_else(|| invalid("LDA eigendecomposition failed to converge"))?;
-            let mut order: Vec<_> = (0..dim).collect();
-            order.sort_unstable_by(|&i, &j| {
-                eig.eigenvalues[j]
-                    .abs()
-                    .total_cmp(&eig.eigenvalues[i].abs())
-            });
-            let projection = eig.eigenvectors.transpose() * inv;
-            let full: Matrix = order
-                .iter()
-                .map(|&i| {
-                    let sigma = eig.eigenvalues[i].abs();
-                    let scale = (((f64::from(factor) + sigma) / (1. + sigma)).sqrt()) as f32;
-                    let mut row: Vec<_> = (0..dim)
-                        .map(|j| projection[(i, j)] as f32 * scale)
-                        .collect();
-                    if offset {
-                        row.push(
-                            -row.iter()
-                                .zip(&mean)
-                                .map(|(v, &m)| v * m as f32)
-                                .sum::<f32>(),
-                        );
-                    }
-                    row
-                })
-                .collect();
+            let (full, mean, _) = s.projection(factor)?;
+            let full = projection_rows(&full, &mean, offset);
             Ok((full[..target].to_vec(), full))
         })
     }

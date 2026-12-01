@@ -1,5 +1,7 @@
-# Prebuilt wheels
+# Release wheels
 
-[Download the GPU-enabled kaldi-rust wheel](kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl). Build 1 of `0.1.0a5` uses the CPython 3.10+ stable ABI on macOS arm64. It includes native wgpu training on Metal. Install the `torch` extra for PyTorch MPS or use the `mfa` extra with CPython 3.12 for alignment. [Install and train](../README.md#train-a-chain-tdnn-on-cpu-or-gpu) · [MFA walkthrough](../README.md#align-speech-with-montreal-forced-aligner)
+`kaldi-rust` 0.1.0a6 has two Apple Silicon wheels. The core wheel uses the CPython 3.10+ stable ABI and supports macOS 11 or later. The CPython 3.12 wheel for macOS 26 or later also includes the MFA 3.4.4 runtime and its native bindings. Both contain the same Rust extension. uv selects the compatible file and the `[mfa]` extra pulls in MFA’s Python dependencies. [Install the core tools](../README.md#install-the-standalone-kaldi-tools) · [Install MFA](../docs/mfa.md)
 
-[Download the Linux x86_64 wheel](kaldi_rust-0.1.0a5-1-cp310-abi3-manylinux_2_28_x86_64.whl) for CPython 3.10+ on glibc 2.28 or newer. Install its `torch` extra with CUDA-enabled PyTorch to use an NVIDIA GPU. [Install and train on Linux](../README.md#linux-with-nvidia-cuda)
+`SHA256SUMS` identifies the files for the current PyPI release. Build 1 of the earlier 0.1.0a5 core wheel remains available for reproducing the original Metal training experiment.
+
+The Linux core wheel targets x86_64, glibc 2.28 or later and CPython 3.10+. The [CUDA training result](../README.md#linux-with-nvidia-cuda) used the 0.1.0a5 Linux wheel and PyTorch on a Tesla T4. The MFA-enabled runtime has a separate macOS platform tag.

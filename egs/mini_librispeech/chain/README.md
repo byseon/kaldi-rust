@@ -11,7 +11,7 @@ kaldi-rust-train-chain /path/to/s5 exp/wgpu --gpu-backend wgpu --limit 8 --epoch
 kaldi-rust-train-chain /path/to/s5 exp/torch --gpu-backend torch --limit 8 --epochs 2
 ```
 
-Native wgpu selects a hardware Metal or Vulkan adapter. PyTorch selects CUDA when available, then MPS. Choose explicitly with `--torch-device cuda` or `--torch-device mps`. Both backends use float32 matrix products for network forward propagation and gradients. Graph forward–backward, frame weights, clipping, and application of parameter updates run on CPU. Models use the same Kaldi raw format on all devices.
+Native wgpu selects a hardware Metal or Vulkan adapter. PyTorch selects CUDA when available, then MPS. Choose explicitly with `--torch-device cuda` or `--torch-device mps`. Both backends use float32 matrix products for network forward propagation and gradients. Graph forward–backward, frame weights, clipping, and application of parameter updates run on CPU. Models use the same Kaldi raw format on all devices. The stacked-network `--optimizer=sgd` implementation uses CPU.
 
 On an Apple M4 Pro, the two commands above each processed 8,675 frames per epoch from the same eight recordings. Both finished at −0.92805229 LF-MMI per frame after reloading the raw model, within 1e-9 of the CPU run. Both also trained from unmerged examples and with the two Kaldi-style minibatch commands. MFA loaded each GPU-trained model with its matching monophone archive and produced the same five word intervals and 14 phone intervals on the walkthrough recording. Hardware verification covered native Metal and PyTorch MPS. CUDA and Vulkan need separate hardware checks.
 
@@ -41,7 +41,7 @@ To use a normalized multi-path numerator, supply binary unmerged single-sequence
 kaldi-rust-train-chain-egs exp/from-egs cegs.1.ark cegs.2.ark --den-fst den.fst --epochs 2
 ```
 
-This entry point supports one contiguous acoustic input named `input`, one chain output and sufficient context for every output center. It preserves the output stride and frame weights. It uses a single spliced affine/ReLU/affine architecture. The official mini LibriSpeech stage 9 additionally needs its own network components, i-vector input, preparation and minibatch training commands. See the [recipe catalog](../../../docs/recipes.md) for command coverage and [CPU checks](../../../docs/mini-librispeech.md) for measured results.
+This entry point supports one contiguous acoustic input named `input`, one chain output and sufficient context for every output center. It preserves the output stride and frame weights. It uses a single spliced affine/ReLU/affine architecture. The [six-layer chain2 recipe](../chain2/README.md) adds online i-vectors, a second output head, natural-gradient training and word decoding. See the [recipe catalog](../../../docs/recipes.md) for command coverage and [CPU checks](../../../docs/mini-librispeech.md) for measured results.
 
 
 ## Kaldi command entry points
@@ -52,4 +52,4 @@ The wheel implements `chain-est-phone-lm` (including n-gram backoff pruning), `c
 nnet3-chain-train2 --use-gpu=no --xent-regularize=0 before.raw ./den-dir ark:merged.ark after.raw
 ```
 
-The raw reader/writer supports the affine/ReLU/affine topology in text and binary, including pretrained weights, biases, node names and component learning rates. The raw writer resets ReLU diagnostic counters. The basic recipe works end to end with the wheel. Reproducing the original stage-9 network, multi-input pipeline and its full set of nnet3 commands remains a separate milestone.
+The raw reader/writer supports the affine/ReLU/affine topology in text and binary, including pretrained weights, biases, node names and component learning rates. The raw writer resets ReLU diagnostic counters. The basic recipe works end to end with the wheel. For the multi-input stage-9 model and full training schedule, run the [chain2 CPU driver](../chain2/README.md).

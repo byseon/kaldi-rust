@@ -4,39 +4,19 @@ The wheel aligns one recording or an MFA corpus with a diagonal GMM or a matchin
 
 ## Runtime
 
-On native Apple Silicon macOS, the `mfa` extra and runtime launcher work with a CPython 3.12 uv environment. The first launch downloads ten pinned conda-forge binary archives (28.6 MB in total) and checks each SHA-256. No Conda installation, C++ compiler or existing Kaldi tree is needed.
+The `kaldi-rust` wheel for CPython 3.12 on Apple Silicon with macOS 26 or later includes the `mfa` executable, upstream MFA 3.4.4, Kalpy 0.10.6, Pynini 2.1.7 and their CPU libraries. The `[mfa]` extra installs MFA’s ordinary Python dependencies from PyPI. Use a new environment so it has a single owner for the `mfa` command.
 
 ```sh
 uv venv --python 3.12 .venv
 source .venv/bin/activate
-uv pip install '/path/to/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl[mfa]'
-kaldi-rust-mfa-runtime -- mfa version
-kaldi-rust-mfa-align --help
+uv pip install 'kaldi-rust[mfa]'
+mfa version
+mfa align ./corpus english.dict english_us_arpa.zip ./grids
 ```
 
-For a temporary uv tool environment, use the same wheel with `uvx`.
+uv selects the platform wheel for the running interpreter from PyPI. It requires no first-run download, Conda installation, C++ compiler or existing Kaldi installation. A model and dictionary can be passed as local files. The package uses the upstream MFA CLI for corpus setup and Praat export. `mfa align` installs this project's graph compiler and acoustic alignment worker for that invocation. Other MFA subcommands delegate to the upstream CLI. Only the alignment workflow has been verified here. A model trained with `kaldi-rust` can be packaged using `python -m kaldi_rust.mfa_model`.
 
-```sh
-uvx --python 3.12 --from '/path/to/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl[mfa]' \
-  kaldi-rust-mfa-corpus-align corpus english.dict mini-mono.zip grids
-```
-
-The two project alignment commands prepare the private runtime on first use when Kalpy or Pynini is missing. Stock `mfa` commands use `kaldi-rust-mfa-runtime -- mfa …`. `python -m kaldi_rust.mfa_model` needs only the Rust wheel. The launcher makes the private bindings importable by the child process and puts the active Python environment’s command directory first on `PATH`. All eleven Kaldi/OpenFst commands that MFA checks at startup come from the Rust wheel, including `compute-and-process-kaldi-pitch-feats`, `lattice-oracle` and `fstcompile`. The native prefix contains shared libraries, Python bindings and notices.
-
-The launcher caches downloads under `~/Library/Caches/kaldi-rust/mfa/packages` and publishes the verified runtime as a versioned directory under `runtimes`. Run `kaldi-rust-mfa-runtime` with no arguments to print that directory. It contains the artifact manifest, upstream licenses and package metadata under `notices/`. To reproduce the installation offline, copy the ten original `.conda` files into a local directory and use `kaldi-rust-mfa-runtime --offline --cache ./packages --runtime-dir ./runtime -- mfa version`. Together the packages supply Kalpy 0.10.6, Pynini 2.1.7, Kaldi 5.5.1172 CPU, OpenFst 1.8.4, libc++, OpenBLAS, CBLAS, LAPACK and the GCC/Fortran runtime. Each exact build, checksum and license is recorded in the wheel. [Package manifest](../python/kaldi_rust/mfa_runtime_lock.py)
-
-On other platforms, use the wheel with an existing working MFA 3.4.4 Python runtime that includes Kalpy and Pynini. MFA imports the native `_kalpy` extension at startup. Kalpy 0.10.6 publishes a source distribution on PyPI, and Pynini 2.1.7's CPython 3.12 wheel targets Linux x86-64. [MFA installation](https://montreal-forced-aligner.readthedocs.io/en/latest/installation.html) · [Kalpy 0.10.6 files](https://pypi.org/project/kalpy-kaldi/0.10.6/#files) · [Pynini 2.1.7 files](https://pypi.org/project/pynini/2.1.7/#files)
-
-## Stock MFA with a Rust-trained model
-
-Use the `exp/mono` directory produced by the mini LibriSpeech training recipe. The export command preserves `final.mdl`, `tree` and `phones.txt` and adds MFA metadata for its 39-dimensional MFCC+deltas configuration. The pronunciation dictionary must use the model's stressed ARPAbet symbols, with the word and pronunciation separated by a tab. Stock `mfa align` discovers recordings and their corresponding `.lab` transcripts in the corpus directory.
-
-```sh
-python -m kaldi_rust.mfa_model /path/to/s5/exp/mono mini-mono.zip
-kaldi-rust-mfa-runtime -- mfa align ./corpus ./english.dict ./mini-mono.zip ./stock-grids --single_speaker
-```
-
-Stock MFA uses Kalpy's GMM decoder in this command. The Rust contribution is model training and export. MFA and Kalpy execute the corpus workflow and produce the TextGrids. The original phone symbol IDs matter because position-dependent variants can be numbered differently by different lexicon builders. [MFA 3.4.4 alignment worker](https://github.com/MontrealCorpusTools/Montreal-Forced-Aligner/blob/v3.4.4/montreal_forced_aligner/alignment/multiprocessing.py)
+The distribution build is documented in [the macOS builder](../tools/build_mfa_macos.sh). It compiles CPU libraries used by Kalpy for upstream functionality such as archive and interval handling. The Rust extension builds each fixed-transcript search graph and performs forced alignment.
 
 ## Single-recording Rust decoding
 
@@ -62,7 +42,9 @@ The corpus command runs the installed MFA `align` workflow with a process-local 
 
 ## Real-speech check
 
-On macOS 26.6.2 arm64, a fresh uv CPython 3.12.12 environment installed the `0.1.0a5` wheel with the `mfa` extra. The launcher fetched the pinned packages into an empty home with the initial `PATH` restricted to `/usr/bin:/bin`. Stock `mfa version` returned `3.4.4`. Offline launches then reproduced the stock GMM and single-recording chain TextGrids byte for byte. A second offline installation from the same package cache ran the Rust corpus worker on all 202 frames and produced the same GMM TextGrid as stock MFA.
+A clean CPython 3.12 environment installed the packaged aligner with uv and public PyPI dependencies. Plain `mfa align` processed LibriSpeech recordings `1272-135031-0012` and `1272-135031-0014` with the pretrained English US ARPA GMM and a local dictionary. The debug log recorded two Rust-compiled graphs and 204 and 174 Rust-aligned frames. An independent run of upstream MFA using its Kalpy aligner produced two byte-identical TextGrids, covering eight words and 24 phones. Both runs used a single speaker and the same upstream model and feature pipeline.
+
+The following measurements document earlier model and workflow tests.
 
 The library-only runtime was also tested with `PATH` containing only the wheel environment’s `bin`, `/usr/bin` and `/bin`. MFA’s `check_third_party()` accepted all eleven wheel commands. With that same path, stock MFA, the Rust corpus GMM and the Rust corpus chain worker each aligned both recordings below. All six TextGrids matched their respective reference runs byte for byte.
 
@@ -88,7 +70,7 @@ The installed release wheel also trained a new chain TDNN with `kaldi-rust-train
 
 ## Multilingual alignment
 
-Use `kaldi-rust-multilingual-align` from a wheel built from this checkout with the MFA runtime. It aligns one full recording and exports timestamps for each word and phone. In a UTF-8 text file, put a tag wherever the language changes. For example, a file named `transcript.txt` can contain:
+Use `kaldi-rust-multilingual-align` from the MFA-enabled platform wheel. It aligns one full recording and exports timestamps for each word and phone. In a UTF-8 text file, put a tag wherever the language changes. For example, a file named `transcript.txt` can contain:
 
 ```text
 [ko] 안녕 [en] hello [fr] bonjour
@@ -143,7 +125,7 @@ With both outer edges fixed, a sweep tested all 30 feasible splits at 10 ms inte
 
 ## Korean–English alignment with two pretrained GMMs
 
-`kaldi-rust-codeswitch-align` takes a full recording, a UTF-8 JSON transcript, and a model and MFA-format dictionary for each language. Install a wheel built from this checkout with the MFA runtime described above. Tag each word with the language whose acoustic model should score it. This example uses English ARPA phone symbols.
+`kaldi-rust-codeswitch-align` takes a full recording, a UTF-8 JSON transcript, and a model and MFA-format dictionary for each language. Install the MFA-enabled platform wheel as described above. Tag each word with the language whose acoustic model should score it. This example uses English ARPA phone symbols.
 
 ```json
 [

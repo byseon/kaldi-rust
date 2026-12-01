@@ -1,5 +1,7 @@
 # mini LibriSpeech
 
+The [full CPU chain2 recipe](chain2/README.md) trains the six-layer TDNN from the original GMM baseline, speed-perturbed features, online i-vectors and alternate-pronunciation lattices. It builds the pronunciation-weighted `tgsmall` word graph and scores the development set.
+
 The basic training driver prepares the official mini LibriSpeech splits, builds language resources, computes MFCCs, and trains and aligns a monophone model with the Rust wheel. It then trains the [CPU chain TDNN](chain/README.md) using the 500 shortest training recordings. The source checkout supplies Kaldi's original shell, Perl and Python recipe scripts.
 
 Activate the environment containing the built wheel. Install Bash, Perl, FLAC, gzip, the Unix text utilities used by the recipe and either curl or wget for an empty download cache. Allow several GiB for language graphs and intermediates. Run the driver from the kaldi-rust root.

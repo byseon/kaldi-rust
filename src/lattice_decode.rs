@@ -1,6 +1,6 @@
 //! Frame-synchronous token lattice with alternate incoming arcs and backward pruning.
 use crate::decoder::{Graph, SearchOptions, _GmmDecoder};
-use crate::feature_archive::codec::{decode, Matrix};
+use crate::feature_archive::codec::decode;
 use crate::lattice::KaldiLattice;
 use crate::train_graph_model::invalid;
 use pyo3::prelude::*;
@@ -202,165 +202,182 @@ fn prune(
     Ok(())
 }
 
-impl _GmmDecoder {
-    fn lattice_search<F: ExpandedFst<TropicalWeight>>(
+impl Graph {
+    pub(crate) fn lattice(
         &self,
-        graph: &F,
-        features: Matrix,
+        num_frames: usize,
+        acoustic: impl FnMut(usize, u32) -> PyResult<f32>,
         options: &SearchOptions,
         lattice_beam: f64,
         interval: usize,
     ) -> PyResult<Option<(KaldiLattice, bool)>> {
-        let Some(start) = graph.start() else {
+        if !options.acoustic_scale.is_finite()
+            || options.acoustic_scale <= 0.
+            || !options.beam.is_finite()
+            || options.beam <= 0.
+            || !options.beam_delta.is_finite()
+            || options.beam_delta < 0.
+            || options.max_active <= options.min_active
+            || interval == 0
+            || !lattice_beam.is_finite()
+            || lattice_beam <= 0.
+        {
+            return Err(invalid("invalid lattice decoder options"));
+        }
+        match self {
+            Graph::Vector(graph) => {
+                lattice_search(graph, num_frames, acoustic, options, lattice_beam, interval)
+            }
+            Graph::Const(graph) => {
+                lattice_search(graph, num_frames, acoustic, options, lattice_beam, interval)
+            }
+        }
+    }
+}
+
+fn lattice_search<F: ExpandedFst<TropicalWeight>>(
+    graph: &F,
+    num_frames: usize,
+    mut acoustic: impl FnMut(usize, u32) -> PyResult<f32>,
+    options: &SearchOptions,
+    lattice_beam: f64,
+    interval: usize,
+) -> PyResult<Option<(KaldiLattice, bool)>> {
+    let Some(start) = graph.start() else {
+        return Ok(None);
+    };
+    if num_frames == 0 {
+        return Ok(None);
+    }
+    let mut lattice = Vec::new();
+    let mut active = Layer::default();
+    active.offer(start, 0., &mut lattice);
+    active.epsilon(graph, &mut lattice, options.beam)?;
+    let mut costs = Vec::new();
+    for frame_index in 0..num_frames {
+        let Some(&(best_state, best_index)) = active
+            .nodes
+            .iter()
+            .min_by(|a, b| lattice[a.1].forward.total_cmp(&lattice[b.1].forward))
+        else {
             return Ok(None);
         };
-        if features.rows == 0 {
-            return Ok(None);
+        let best = lattice[best_index].forward;
+        costs.clear();
+        costs.extend(active.nodes.iter().map(|&(_, i)| lattice[i].forward));
+        let (cutoff, beam) = options.cutoffs(&mut costs, best);
+        let mut next_cutoff = f64::INFINITY;
+        for a in graph
+            .get_trs(best_state)
+            .map_err(invalid)?
+            .trs()
+            .iter()
+            .filter(|t| t.ilabel != 0)
+        {
+            let cost = best
+                + f64::from(*a.weight.value())
+                + f64::from(acoustic(frame_index, a.ilabel)? * options.acoustic_scale);
+            next_cutoff = next_cutoff.min(cost + beam);
         }
-        let mut lattice = Vec::new();
-        let mut active = Layer::default();
-        active.offer(start, 0., &mut lattice);
-        active.epsilon(graph, &mut lattice, options.beam)?;
-        let mut scores = vec![f32::NAN; self.pdfs.len()];
-        let mut decoder_frame = crate::gmm::DecoderFrame::default();
-        let mut scratch = Vec::new();
-        let mut costs = Vec::new();
-        for (frame_index, frame) in features.data.chunks_exact(features.cols).enumerate() {
-            decoder_frame.set(frame)?;
-            scores.fill(f32::NAN);
-            let mut acoustic = |label: u32| -> PyResult<f32> {
-                let &pdf = self
-                    .transition_pdfs
-                    .get(label as usize - 1)
-                    .ok_or_else(|| invalid("transition outside acoustic model"))?;
-                if scores[pdf].is_nan() {
-                    scores[pdf] =
-                        -self.pdfs[pdf].decoder_score(&decoder_frame, &mut scratch, -1.)?;
-                }
-                Ok(scores[pdf])
-            };
-            let Some(&(best_state, best_index)) = active
-                .nodes
-                .iter()
-                .min_by(|a, b| lattice[a.1].forward.total_cmp(&lattice[b.1].forward))
-            else {
-                return Ok(None);
-            };
-            let best = lattice[best_index].forward;
-            costs.clear();
-            costs.extend(active.nodes.iter().map(|&(_, i)| lattice[i].forward));
-            let (cutoff, beam) = options.cutoffs(&mut costs, best);
-            let mut next_cutoff = f64::INFINITY;
+        let mut next = Layer::default();
+        for &(state, index) in active.nodes.iter().rev() {
+            let fwd = lattice[index].forward;
+            if fwd >= cutoff {
+                continue;
+            }
             for a in graph
-                .get_trs(best_state)
+                .get_trs(state)
                 .map_err(invalid)?
                 .trs()
                 .iter()
                 .filter(|t| t.ilabel != 0)
             {
-                let cost = best
-                    + f64::from(*a.weight.value())
-                    + f64::from(acoustic(a.ilabel)? * options.acoustic_scale);
-                next_cutoff = next_cutoff.min(cost + beam);
-            }
-            let mut next = Layer::default();
-            for &(state, index) in active.nodes.iter().rev() {
-                let fwd = lattice[index].forward;
-                if fwd >= cutoff {
-                    continue;
-                }
-                for a in graph
-                    .get_trs(state)
-                    .map_err(invalid)?
-                    .trs()
-                    .iter()
-                    .filter(|t| t.ilabel != 0)
-                {
-                    let g = *a.weight.value();
-                    let ac = acoustic(a.ilabel)?;
-                    let candidate = fwd + f64::from(g) + f64::from(ac * options.acoustic_scale);
-                    if candidate < next_cutoff {
-                        next_cutoff = next_cutoff.min(candidate + beam);
-                        let (to, _) = next.offer(a.nextstate, candidate, &mut lattice);
-                        lattice[index].arcs.push(Edge {
-                            to,
-                            tid: a.ilabel,
-                            word: a.olabel,
-                            graph: g,
-                            acoustic: ac,
-                        });
-                    }
-                }
-            }
-            next.epsilon(graph, &mut lattice, next_cutoff)?;
-            active = next;
-            if (frame_index + 1) % interval == 0 && !active.nodes.is_empty() {
-                prune(
-                    &mut lattice,
-                    &mut active,
-                    options.acoustic_scale,
-                    lattice_beam,
-                    false,
-                )?;
-            }
-        }
-        let mut reached = false;
-        for &(s, index) in &active.nodes {
-            if let Some(w) = graph.final_weight(s).map_err(invalid)? {
-                if w.value().is_finite() {
-                    lattice[index].final_cost = Some(*w.value());
-                    reached = true;
+                let g = *a.weight.value();
+                let ac = acoustic(frame_index, a.ilabel)?;
+                let candidate = fwd + f64::from(g) + f64::from(ac * options.acoustic_scale);
+                if candidate < next_cutoff {
+                    next_cutoff = next_cutoff.min(candidate + beam);
+                    let (to, _) = next.offer(a.nextstate, candidate, &mut lattice);
+                    lattice[index].arcs.push(Edge {
+                        to,
+                        tid: a.ilabel,
+                        word: a.olabel,
+                        graph: g,
+                        acoustic: ac,
+                    });
                 }
             }
         }
-        if !reached {
-            if !options.allow_partial || active.nodes.is_empty() {
-                return Ok(None);
-            }
-            for &(_, i) in &active.nodes {
-                lattice[i].final_cost = Some(0.);
+        next.epsilon(graph, &mut lattice, next_cutoff)?;
+        active = next;
+        if (frame_index + 1) % interval == 0 && !active.nodes.is_empty() {
+            prune(
+                &mut lattice,
+                &mut active,
+                options.acoustic_scale,
+                lattice_beam,
+                false,
+            )?;
+        }
+    }
+    let mut reached = false;
+    for &(s, index) in &active.nodes {
+        if let Some(w) = graph.final_weight(s).map_err(invalid)? {
+            if w.value().is_finite() {
+                lattice[index].final_cost = Some(*w.value());
+                reached = true;
             }
         }
-        prune(
-            &mut lattice,
-            &mut active,
-            options.acoustic_scale,
-            lattice_beam,
-            true,
-        )?;
-        if lattice.is_empty() {
+    }
+    if !reached {
+        if !options.allow_partial || active.nodes.is_empty() {
             return Ok(None);
         }
-        let states = lattice
-            .into_iter()
-            .map(|n| {
-                (
-                    n.final_cost.map(|g| (g, 0., Vec::new())),
-                    n.arcs
-                        .into_iter()
-                        .map(|e| {
-                            (
-                                e.to,
-                                e.word,
-                                e.graph,
-                                e.acoustic,
-                                if e.tid == 0 { Vec::new() } else { vec![e.tid] },
-                            )
-                        })
-                        .collect(),
-                )
-            })
-            .collect();
-        Ok(Some((
-            KaldiLattice {
-                start: 0,
-                states,
-                compact: false,
-            },
-            reached,
-        )))
+        for &(_, i) in &active.nodes {
+            lattice[i].final_cost = Some(0.);
+        }
     }
+    prune(
+        &mut lattice,
+        &mut active,
+        options.acoustic_scale,
+        lattice_beam,
+        true,
+    )?;
+    if lattice.is_empty() {
+        return Ok(None);
+    }
+    let states = lattice
+        .into_iter()
+        .map(|n| {
+            (
+                n.final_cost.map(|g| (g, 0., Vec::new())),
+                n.arcs
+                    .into_iter()
+                    .map(|e| {
+                        (
+                            e.to,
+                            e.word,
+                            e.graph,
+                            e.acoustic,
+                            if e.tid == 0 { Vec::new() } else { vec![e.tid] },
+                        )
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    Ok(Some((
+        KaldiLattice {
+            start: 0,
+            states,
+            compact: false,
+        },
+        reached,
+    )))
+}
 
+impl _GmmDecoder {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn raw_search(
         &self,
@@ -375,19 +392,6 @@ impl _GmmDecoder {
         allow_partial: bool,
         prune_interval: usize,
     ) -> PyResult<Option<(KaldiLattice, bool)>> {
-        if !acoustic_scale.is_finite()
-            || acoustic_scale <= 0.
-            || !beam.is_finite()
-            || beam <= 0.
-            || !beam_delta.is_finite()
-            || beam_delta < 0.
-            || max_active <= min_active
-            || prune_interval == 0
-            || !lattice_beam.is_finite()
-            || lattice_beam <= 0.
-        {
-            return Err(invalid("invalid lattice decoder options"));
-        }
         let opts = SearchOptions {
             beam,
             min_active,
@@ -398,12 +402,13 @@ impl _GmmDecoder {
         };
         py.detach(|| {
             let mat = decode(features).map_err(invalid)?;
-            match &self.graph {
-                Graph::Vector(g) => {
-                    self.lattice_search(g, mat, &opts, lattice_beam, prune_interval)
-                }
-                Graph::Const(g) => self.lattice_search(g, mat, &opts, lattice_beam, prune_interval),
-            }
+            self.graph.lattice(
+                mat.rows,
+                self.acoustic_costs(&mat),
+                &opts,
+                lattice_beam,
+                prune_interval,
+            )
         })
     }
 }

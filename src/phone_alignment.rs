@@ -21,6 +21,10 @@ pub(crate) fn transition_info(transitions: &[Transition]) -> (usize, usize, usiz
 }
 
 impl TransitionModel {
+    pub(crate) fn num_transition_ids(&self) -> usize {
+        self.transitions.len()
+    }
+
     pub(crate) fn transition(&self, id: usize) -> PyResult<&Transition> {
         id.checked_sub(1)
             .and_then(|index| self.transitions.get(index))

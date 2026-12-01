@@ -1,0 +1,145 @@
+{
+  "corpus": "OpenSLR mini LibriSpeech",
+  "training_set": "train-clean-5",
+  "evaluation_set": "dev-clean-2",
+  "upstream_revision": "e02e35f0254bb033fab73d1df99fc34123e31d56",
+  "package": "kaldi-rust",
+  "version": "0.1.0a6",
+  "device": "CPU",
+  "optimizer": "natural-gradient",
+  "training_utterances": 1519,
+  "speed_perturbed_utterances": 4557,
+  "chunks": 41566,
+  "parameters": 9325536,
+  "iterations": 6,
+  "jobs": 21,
+  "jobs_per_iteration": [
+    2,
+    3,
+    3,
+    4,
+    4,
+    5
+  ],
+  "concurrent_jobs": 3,
+  "blas_threads_per_job": 1,
+  "objective_frames": 20174720,
+  "evaluation_utterances": 1089,
+  "reference_words": 20138,
+  "scoring": {
+    "direct": {
+      "wer_percent": 17.563809712980436,
+      "errors": 3537,
+      "reference_words": 20138,
+      "insertions": 350,
+      "deletions": 560,
+      "substitutions": 2627,
+      "sentences": 1089,
+      "wrong_sentences": 864
+    },
+    "tgsmall": {
+      "lm_weight": 10,
+      "word_insertion_penalty": 0.0,
+      "wer_percent": 17.548912503724303,
+      "errors": 3534,
+      "reference_words": 20138,
+      "insertions": 347,
+      "deletions": 638,
+      "substitutions": 2549,
+      "sentences": 1089,
+      "wrong_sentences": 864
+    },
+    "tglarge": {
+      "lm_weight": 10,
+      "word_insertion_penalty": 0.0,
+      "wer_percent": 12.588141821432119,
+      "errors": 2535,
+      "reference_words": 20138,
+      "insertions": 345,
+      "deletions": 442,
+      "substitutions": 1748,
+      "sentences": 1089,
+      "wrong_sentences": 772
+    },
+    "grid_points_per_language_model": 33,
+    "selection": "minimum WER on dev-clean-2"
+  },
+  "sha256": {
+    "training_rust_extension": "8bee4e7ef1b70c7448827528516878e9e621d1215fbf508ad4f0d1973c1e112d",
+    "release_rust_extension": "a0c2e3ecf76f22b14be0a830d0c1100399703ea7245ad8f938841c1d7e62369d",
+    "final_mdl": "d2627faab8b5153d3d2b09813d5ae8f7b58f3dfe604e768f51b4be82e2fcc0fd",
+    "hclg": "c28e634b37085390dd7d1df82400a9a1a71e11ba35ee3b3cbea37e85b309e11c",
+    "dev_hyp": "3b0eadcb78bd9538c8fdcba30f123ab3313055c88776c0a8f27f34c8455c61ca",
+    "dev_lattices": "440a1048b6a7c2b04f5bbf021daf13fa066bbf2231cb4f3a8dffd15b5605176d"
+  },
+  "release_replay": {
+    "train.0.1": {
+      "job": "train.0.1",
+      "rust_extension_sha256": "a0c2e3ecf76f22b14be0a830d0c1100399703ea7245ad8f938841c1d7e62369d",
+      "output_sha256": {
+        "1.1.raw": "96d3d22f84b2ca68cf3ac83561b91892942c7d4bc6990206281afc4cce25d0e2",
+        "cache.1.1": "11ac7fc2d52d15aa58b6dc85b98a6b2a7a93f2d5d07fb2b1a74ff625be4d8d69"
+      },
+      "objective_frames": 961920
+    },
+    "train.3.4": {
+      "job": "train.3.4",
+      "rust_extension_sha256": "a0c2e3ecf76f22b14be0a830d0c1100399703ea7245ad8f938841c1d7e62369d",
+      "output_sha256": {
+        "4.4.raw": "a7991380ba1510b5e002093625cdcf720db3b45cc65127090a21fc1f83276c1a",
+        "cache.4.4": "0c713b0114e7ee2ce8e400f37fee40c039d88793605ad24046851f55b8de5611"
+      },
+      "objective_frames": 959360
+    },
+    "decode": {
+      "job": "decode",
+      "rust_extension_sha256": "a0c2e3ecf76f22b14be0a830d0c1100399703ea7245ad8f938841c1d7e62369d",
+      "utterances": 1089,
+      "output_sha256": {
+        "dev.words.int": "34e20e685394c201b74edba2c394c4beed70252d51d78c2db71ed0f75c39ff8e",
+        "dev.ali": "a8c664b824315c3191b6766d8f63a87cf951f4b80d5d259edae85c8c8d8b5a1c",
+        "dev.lat (uncompressed)": "b9e827e704005b70d7aac8138f9eceea47cdf4e9b59da69bb68222899416735d",
+        "dev.lat.gz": "d8be659a1dcd69b29255b00d2e696580abb31fb27925aad851faaa16dd53a1e8"
+      },
+      "gzip_comparison": "identical compressed payload; gzip timestamp field differs"
+    }
+  },
+  "apple_silicon_wheels": {
+    "kaldi_rust-0.1.0a6-cp310-abi3-macosx_11_0_arm64.whl": "99cb655661a8b3c836ebe39459a1a2799ce7e274d2e011d9a4d44d2bffe45005",
+    "kaldi_rust-0.1.0a6-cp312-cp312-macosx_26_0_arm64.whl": "bb4b9838ab9ff251ccc7c082f14dc122b6daa4f5d0fbffccd1c8471b3d2d971e"
+  },
+  "native_decode": {
+    "matching_word_paths": 1087,
+    "matching_transition_paths": 1088,
+    "different_transition_ids": 5,
+    "transition_ids_rust": 244027,
+    "mismatched_word_utterances": [
+      "lbi-1993-147964-0009",
+      "lbi-7976-110523-0010"
+    ],
+    "rust": {
+      "insertions": 350,
+      "deletions": 560,
+      "substitutions": 2627,
+      "errors": 3537,
+      "wer_percent": 17.563809712980436
+    },
+    "native": {
+      "insertions": 350,
+      "deletions": 560,
+      "substitutions": 2626,
+      "errors": 3536,
+      "wer_percent": 17.558843976561725
+    }
+  },
+  "native_scoring_on_rust_lattices": {
+    "tgsmall": {
+      "matched_word_paths": 1089,
+      "utterances": 1089
+    },
+    "tglarge": {
+      "matched_word_paths": 1089,
+      "utterances": 1089
+    }
+  }
+}

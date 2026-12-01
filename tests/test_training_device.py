@@ -16,10 +16,10 @@ from kaldi_rust.training_device import (
 
 
 class TestTrainingDevice(unittest.TestCase):
-    def request(self, *flags):
+    def request(self, *flags, stacked=False):
         parser = argparse.ArgumentParser()
         add_device_arguments(parser)
-        return device_request(parser, parser.parse_args(flags))
+        return device_request(parser, parser.parse_args(flags), stacked=stacked)
 
     def test_cpu_default_does_not_load_any_provider(self):
         with patch.dict(sys.modules, torch=None, numpy=None), redirect_stderr(StringIO()):
@@ -40,6 +40,12 @@ class TestTrainingDevice(unittest.TestCase):
                 self.assertEqual(configure_device(net, self.request(*flags))["device"], "cpu")
                 self.assertEqual(net.scores(features), scores)
         callback.assert_not_called()
+
+    def test_stacked_cpu_selection_needs_no_device_methods(self):
+        with redirect_stderr(StringIO()):
+            for flags in ([], ["--use-gpu=optional"]):
+                report = configure_device(object(), self.request(*flags, stacked=True), stacked=True)
+                self.assertEqual(report["device"], "cpu")
 
     def test_missing_adapter_and_initialization_errors(self):
         net = Mock()
@@ -104,6 +110,9 @@ class TestTrainingDevice(unittest.TestCase):
                         with self.assertRaises(SystemExit):
                             main(args + flags)
                         self.assertFalse(Path(out).parent.exists())
+            with redirect_stderr(StringIO()) as log, self.assertRaises(SystemExit):
+                chain_train_cli.train_main(["--optimizer=sgd", "--gpu-backend=torch", "x", "d", "e", out])
+            self.assertIn("CPU-only", log.getvalue())
 
     @unittest.skipUnless(find_spec("torch") and find_spec("numpy"), "requires kaldi-rust[torch]")
     def test_torch_matrix_protocol_all_transposes(self):

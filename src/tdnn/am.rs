@@ -166,15 +166,10 @@ fn pdf_pairs(
     Ok(())
 }
 
-#[pyfunction]
-pub(super) fn _tdnn_tree_transitions<'py>(
-    py: Python<'py>,
-    tree: &[u8],
-    topology: &str,
-    binary: bool,
-) -> PyResult<Bound<'py, PyBytes>> {
-    let tree = Tree::read(tree)?;
-    let topo = Topology::read(topology)?;
+pub(crate) fn transition_tuples(
+    tree: &Tree,
+    topo: &Topology,
+) -> PyResult<Vec<(i32, i32, i32, i32)>> {
     let phones: Vec<_> = topo.classes_per_phone().into_keys().collect();
     let mut tuples = Vec::new();
     for &phone in &phones {
@@ -187,7 +182,7 @@ pub(super) fn _tdnn_tree_transitions<'py>(
         {
             let mut pairs = BTreeSet::new();
             pdf_pairs(
-                &tree,
+                tree,
                 &phones,
                 (state.forward, state.self_loop),
                 &mut event,
@@ -196,6 +191,19 @@ pub(super) fn _tdnn_tree_transitions<'py>(
             tuples.extend(pairs.into_iter().map(|(f, l)| (phone, i as i32, f, l)));
         }
     }
+    Ok(tuples)
+}
+
+#[pyfunction]
+pub(super) fn _tdnn_tree_transitions<'py>(
+    py: Python<'py>,
+    tree: &[u8],
+    topology: &str,
+    binary: bool,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let tree = Tree::read(tree)?;
+    let topo = Topology::read(topology)?;
+    let tuples = transition_tuples(&tree, &topo)?;
     let mut out = Output::new(binary);
     topo.write_transitions(&mut out, topology, &tuples)?;
     Ok(PyBytes::new(py, &out.bytes))

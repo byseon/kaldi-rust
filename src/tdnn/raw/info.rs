@@ -5,7 +5,7 @@ use std::fmt::Write;
 
 // C++ defaultfloat uses significant digits and switches to scientific notation
 // below 10^-4 or when the rounded integer part exceeds the requested precision.
-fn general(value: f64, digits: usize) -> String {
+pub(in crate::tdnn) fn general(value: f64, digits: usize) -> String {
     if !value.is_finite() {
         return value.to_string().to_ascii_lowercase();
     }
@@ -77,7 +77,7 @@ fn summarize(mut values: Vec<f32>) -> String {
     result
 }
 
-fn affine_info(layer: &Affine) -> String {
+pub(in crate::tdnn) fn affine_info(layer: &Affine) -> String {
     let (rows, cols) = layer.weights.shape();
     let mut row_norms = Vec::with_capacity(rows);
     let mut col_squares = vec![0f32; cols];
@@ -100,7 +100,7 @@ fn affine_info(layer: &Affine) -> String {
             general(f64::from(mean), 4), general(f64::from(stddev), 4))
 }
 
-fn relu_info(stats: &ReluStats, dim: usize) -> String {
+pub(in crate::tdnn) fn relu_info(stats: &ReluStats, dim: usize) -> String {
     let mut result = format!("RectifiedLinearComponent, dim={dim}");
     if stats.count > 0.0 && stats.value_sum.len() == dim {
         let repaired = if stats.processed > 0. {

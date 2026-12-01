@@ -164,10 +164,28 @@ The upstream stage-9 wrapper checks `cuda-compiled` before it prepares features.
   --runtime-bin "$NATIVE_BIN" --jobs 2
 ```
 
-The native CPU run completed training, model combination, decoding and rescoring. The recipe's four-epoch setting produced six iterations with 2, 3, 3, 4, 4 and 5 training jobs, or 3.5 passes over its expanded archives. All 21 jobs used CPU and processed 20,145,088 objective frames in total. The final 38,306,520-byte model scored all 1,089 development utterances, with 3,539 errors (17.57%) under tgsmall and 2,525 errors (12.54%) under tglarge. The original stage-9 network and its complete training schedule still need a Rust reproduction. The basic Rust TDNN experiment below uses a single spliced hidden layer.
+The native CPU run completed training, model combination, decoding and rescoring. The recipe's four-epoch setting produced six iterations with 2, 3, 3, 4, 4 and 5 training jobs, or 3.5 passes over its expanded archives. All 21 jobs used CPU and processed 20,145,088 objective frames in total. The final 38,306,520-byte model scored all 1,089 development utterances, with 3,539 errors (17.57%) under tgsmall and 2,525 errors (12.54%) under tglarge. The Rust implementation of this schedule is described under [six-layer CPU training](#six-layer-cpu-training). The basic Rust TDNN experiment below uses a single spliced hidden layer.
 
 In a separate model-interchange test, the native decoder loaded a monophone model after one Rust acoustic EM update and decoded the entire held-out set. At a fixed acoustic scale of 0.1, native and Rust strict scorers both measured **49.78% WER**, or 10,024 errors over 20,138 reference words (356 insertions, 2,710 deletions, 6,958 substitutions). This experiment uses a monophone acoustic model and a single operating point. The SAT scores come from the recipe's own tuning grid.
 
+
+## Six-layer CPU training
+
+The [Rust chain2 recipe](../egs/mini_librispeech/chain2/README.md) builds the prerequisites from the mini LibriSpeech training set. Its launcher uses the pinned upstream shell, Perl and Python scripts and resolves Kaldi command names to the installed wheel. The recorded chain2 evaluation continued from the completed Rust SAT stage. Three speed perturbations produced 4,557 training utterances from 1,519 recordings. The 40-dimensional MFCCs, 100-dimensional online i-vectors and lattice supervision yielded 41,566 chunks. Three chunks had no path through the normalization FST. The example writer logged each occurrence and retained their unnormalized supervision. The six-layer TDNN has 2,296 output PDFs and 9,325,536 parameters. Its initial model, supervision and pronunciation-weighted HCLG were built for this run. The graph SHA-256 was `c28e634b37085390dd7d1df82400a9a1a71e11ba35ee3b3cbea37e85b309e11c`.
+
+The trainer uses Kaldi's six-iteration schedule, online natural-gradient updates, an LF-MMI output and an auxiliary cross-entropy head. Randomized ReLU self-repair and floating-point arithmetic can lead to different trained parameters. In a deterministic three-minibatch comparison from the same full-size initializer, the Rust and native parameter updates had cosine similarity 0.999974 and relative L2 difference 0.72%. The `heldout_subset` named by the upstream recipe overlaps training examples. The independent recognition evaluation uses dev-clean-2 instead.
+
+For recognition, the Rust decoder searches HCLG using audio features and i-vectors. The references enter the coverage check and WER calculation. The direct decoder transcript has one fixed operating point. Stage 24 scales the acoustic costs as in the pinned recipe, scores 33 combinations of LM weights and word insertion penalties per language model, and selects the lowest development WER for each. The `tglarge` pass replaces the original language-model costs in the lattices. [Score computation](../tools/score_chain2_dev.py)
+
+| Rust-trained model on dev-clean-2 | WER | Errors / words | Insertions | Deletions | Substitutions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct decoder output | 17.56% | 3,537 / 20,138 | 350 | 560 | 2,627 |
+| tgsmall scoring grid | 17.55% | 3,534 / 20,138 | 347 | 638 | 2,549 |
+| tglarge rescoring grid | 12.59% | 2,535 / 20,138 | 345 | 442 | 1,748 |
+
+Both grids selected LM weight 10 and word insertion penalty 0.0 on dev-clean-2. All 1,089 utterances produced hypotheses. The 21 CPU jobs processed 20,174,720 supervised output frames in 77 minutes 9 seconds from the first job start to the last finish. The four-thread Rust decoder took 143.94 seconds. The model SHA-256 was `d2627faab8b5153d3d2b09813d5ae8f7b58f3dfe604e768f51b4be82e2fcc0fd`. [Machine-readable run receipt](../egs/mini_librispeech/chain2/result.json)
+
+On the same final Rust model, HCLG, features and i-vectors, the independently source-built native decoder produced exactly the same word sequence for 1,087 of 1,089 utterances. Rust emitted COLOURED and HASSALL where native emitted COLORED and HASSELL. Direct WER was 3,537 errors in Rust and 3,536 in native. All alignment lengths matched, with five differing transition IDs out of 244,027. In a separate scoring comparison on the same Rust lattices, the source-built native scorer reproduced every winning word sequence for both tgsmall and tglarge.
 
 ## Rust chain TDNN training
 

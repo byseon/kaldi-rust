@@ -245,6 +245,55 @@ impl ChainTdnn {
         }
     }
 
+    pub(crate) fn compute_scores(
+        &self,
+        features: &[Vec<f64>],
+        subsampling: usize,
+        frames_per_chunk: usize,
+        acoustic_scale: f32,
+        apply_exp: bool,
+        priors: &[f32],
+    ) -> Result<Vec<Vec<f32>>, String> {
+        if self.output_name != "output" {
+            return Err("nnet3-compute requires a node named output".into());
+        }
+        if subsampling == 0 || frames_per_chunk == 0 || !acoustic_scale.is_finite() {
+            return Err("expected positive frame counts and a finite acoustic scale".into());
+        }
+        self.check_features(features)?;
+        if (!priors.is_empty() && priors.len() != self.num_pdfs())
+            || priors.iter().any(|p| !p.is_finite() || *p < 0.)
+        {
+            return Err("invalid acoustic prior vector".into());
+        }
+        let log_priors: Vec<_> = priors.iter().copied().map(f32::ln).collect();
+        let output_frames = features.len().div_ceil(subsampling);
+        let chunk = frames_per_chunk.div_ceil(subsampling);
+        let mut output = Vec::with_capacity(output_frames);
+        for start in (0..output_frames).step_by(chunk) {
+            let end = start.saturating_add(chunk).min(output_frames);
+            let centers = (start..end).map(|i| i * subsampling);
+            let activations = self.forward_at(features, centers, true)?;
+            for row in activations.scores.column_iter() {
+                output.push(
+                    row.iter()
+                        .enumerate()
+                        .map(|(pdf, &score)| {
+                            let value = (score as f32 - log_priors.get(pdf).copied().unwrap_or(0.))
+                                * acoustic_scale;
+                            if apply_exp {
+                                value.exp()
+                            } else {
+                                value
+                            }
+                        })
+                        .collect(),
+                );
+            }
+        }
+        Ok(output)
+    }
+
     fn check_features(&self, features: &[Vec<f64>]) -> Result<(), String> {
         if features.is_empty()
             || features
@@ -445,7 +494,7 @@ impl ChainTdnn {
     }
 
     #[getter]
-    fn num_pdfs(&self) -> usize {
+    pub(crate) fn num_pdfs(&self) -> usize {
         self.output.bias.len()
     }
 
@@ -463,6 +512,44 @@ impl ChainTdnn {
         .map_err(PyValueError::new_err)
     }
 
+    /// Return a binary frame-by-pdf score matrix for transition-mapped decoding.
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature=(features,subsampling,frames_per_chunk,priors,acoustic_scale=1.,apply_exp=false))]
+    fn _decode_scores<'py>(
+        &self,
+        py: Python<'py>,
+        features: &[u8],
+        subsampling: usize,
+        frames_per_chunk: usize,
+        priors: Vec<f32>,
+        acoustic_scale: f32,
+        apply_exp: bool,
+    ) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+        let bytes = py
+            .detach(|| {
+                let matrix = crate::feature_archive::codec::decode(features)?;
+                if matrix.rows == 0 {
+                    return matrix.encode(false, false, 1);
+                }
+                let rows = matrix.into_rows();
+                let scores = self.compute_scores(
+                    &rows,
+                    subsampling,
+                    frames_per_chunk,
+                    acoustic_scale,
+                    apply_exp,
+                    &priors,
+                )?;
+                crate::feature_archive::codec::encode_scores(
+                    scores.len(),
+                    self.num_pdfs(),
+                    scores.into_iter().flatten(),
+                )
+            })
+            .map_err(PyValueError::new_err)?;
+        Ok(pyo3::types::PyBytes::new(py, &bytes))
+    }
+
     /// Score a raw network in chunks with Kaldi's frame subsampling and edge padding.
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature=(features, subsampling=1, frames_per_chunk=50, acoustic_scale=1.0, apply_exp=false, priors=None))]
@@ -477,46 +564,14 @@ impl ChainTdnn {
         priors: Option<Vec<f32>>,
     ) -> PyResult<Vec<Vec<f32>>> {
         py.detach(|| {
-            if self.output_name != "output" {
-                return Err("nnet3-compute requires a node named output".into());
-            }
-            if subsampling == 0 || frames_per_chunk == 0 || !acoustic_scale.is_finite() {
-                return Err("expected positive frame counts and a finite acoustic scale".into());
-            }
-            self.check_features(&features)?;
-            let priors = priors.unwrap_or_default();
-            if (!priors.is_empty() && priors.len() != self.num_pdfs())
-                || priors.iter().any(|p| !p.is_finite() || *p < 0.)
-            {
-                return Err("invalid acoustic prior vector".into());
-            }
-            let log_priors: Vec<_> = priors.into_iter().map(f32::ln).collect();
-            let output_frames = features.len().div_ceil(subsampling);
-            let chunk = frames_per_chunk.div_ceil(subsampling);
-            let mut output = Vec::with_capacity(output_frames);
-            for start in (0..output_frames).step_by(chunk) {
-                let end = start.saturating_add(chunk).min(output_frames);
-                let centers = (start..end).map(|i| i * subsampling);
-                let activations = self.forward_at(&features, centers, true)?;
-                for row in activations.scores.column_iter() {
-                    output.push(
-                        row.iter()
-                            .enumerate()
-                            .map(|(pdf, &score)| {
-                                let value = (score as f32
-                                    - log_priors.get(pdf).copied().unwrap_or(0.))
-                                    * acoustic_scale;
-                                if apply_exp {
-                                    value.exp()
-                                } else {
-                                    value
-                                }
-                            })
-                            .collect(),
-                    );
-                }
-            }
-            Ok(output)
+            self.compute_scores(
+                &features,
+                subsampling,
+                frames_per_chunk,
+                acoustic_scale,
+                apply_exp,
+                priors.as_deref().unwrap_or_default(),
+            )
         })
         .map_err(|e: String| PyValueError::new_err(e))
     }
@@ -782,6 +837,8 @@ impl ChainTdnn {
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(am::_tdnn_tree_transitions, module)?)?;
+    module.add_class::<feedforward::FeedForwardNnet>()?;
+    module.add_class::<feedforward::edit::StackedRaw>()?;
     module.add_function(wrap_pyfunction!(am::_tdnn_read_am, module)?)?;
     module.add_function(wrap_pyfunction!(am::_tdnn_write_am, module)?)?;
     module.add_function(wrap_pyfunction!(am::_tdnn_adjust_priors, module)?)?;
@@ -789,7 +846,8 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<ChainTdnn>()
 }
 
-mod am;
+pub(crate) mod am;
+mod feedforward;
 mod minibatch;
 mod raw;
 mod training_device;

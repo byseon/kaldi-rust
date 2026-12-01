@@ -1,6 +1,8 @@
 //! CPU lattice-free MMI on epsilon-free graphs with one acoustic pdf per arc.
 //! Weights and scores are natural logarithms; `-inf` denotes zero mass.
 
+mod scaled;
+
 const ZERO: f64 = f64::NEG_INFINITY;
 const NO_PATH: &str = "no finite-weight path through the graph for these frames";
 
@@ -19,6 +21,7 @@ struct WeightedGraph {
     initial: Vec<f64>,
     finals: Vec<f64>,
     log_leak: f64,
+    probabilities: Option<scaled::ProbabilityGraph>,
 }
 
 enum Topology {
@@ -124,6 +127,7 @@ impl WeightedGraph {
             initial,
             finals,
             log_leak: ZERO,
+            probabilities: None,
         })
     }
 
@@ -309,6 +313,7 @@ impl ChainGraph {
         let mut g = WeightedGraph::new(num_states, num_pdfs, arcs, initial, vec![0.0; num_states])?;
         g.initial = g.kaldi_initial(start, &fst_finals)?;
         g.log_leak = leaky_hmm_coefficient.ln();
+        g.probabilities = scaled::ProbabilityGraph::new(&g);
         Ok(Self {
             num_pdfs,
             kaldi_score_limits: true,
@@ -427,7 +432,16 @@ impl ChainGraph {
         frames: usize,
     ) -> Result<(f64, Vec<f64>), String> {
         match &self.topology {
-            Topology::Weighted(g) => g.forward_backward(centered, frames),
+            Topology::Weighted(g) => {
+                if let Some(result) = g
+                    .probabilities
+                    .as_ref()
+                    .and_then(|p| p.compute(centered, frames))
+                {
+                    return Ok(result);
+                }
+                g.forward_backward(centered, frames)
+            }
             Topology::Layered(g) => g.forward_backward(centered, frames),
             Topology::Linear(labels) => {
                 if labels.len() != frames {

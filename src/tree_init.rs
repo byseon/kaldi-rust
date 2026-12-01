@@ -40,24 +40,7 @@ pub(crate) fn initialize_tree_model(
         .copied()
         .ok_or_else(|| invalid("tree contains no PDFs"))?
         + 1;
-    let mut tuples = Vec::new();
-    for (phone, _) in topo.classes_per_phone() {
-        for (s, state) in topo
-            .states(phone)
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.forward >= 0)
-        {
-            if state.forward != state.self_loop {
-                return Err(invalid(
-                    "tree initialization requires shared forward and self-loop pdf classes",
-                ));
-            }
-            for pdf in tree.possible_pdfs(&[(-1, state.forward), (tree.central as i32, phone)]) {
-                tuples.push((phone, s as i32, pdf as i32, pdf as i32));
-            }
-        }
-    }
+    let tuples = crate::tdnn::am::transition_tuples(&tree, &topo)?;
     let stats = TreeStats::from_bytes(statistics)?;
     let zero = stats
         .entries

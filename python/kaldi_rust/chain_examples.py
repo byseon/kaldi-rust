@@ -1,5 +1,5 @@
 """Read binary Kaldi NnetChainExamples and their merged training minibatches."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import struct
 
@@ -30,6 +30,7 @@ class ChainBatch:
     weight: float
     deriv_weights: list
     num_arcs: int
+    ivectors: list = field(default_factory=list)
 
 
 def _token(stream, *, end_ok=False):
@@ -191,15 +192,24 @@ def read_chain_batch(stream, key):
         raise ValueError("expected binary Kaldi NnetChainExample")
     _expect(stream, b"<Nnet3ChainEg>")
     _expect(stream, b"<NumInputs>")
-    if _count(stream) != 1:
-        raise ValueError("expected one acoustic feature input per chain example")
-    _expect(stream, b"<NnetIo>")
-    _expect(stream, b"input")
-    input_indexes = _indexes(stream)
-    input_features = _matrix(stream)
-    if len(input_features) != len(input_indexes) or not input_features:
-        raise ValueError("chain feature count differs from input indexes")
-    _expect(stream, b"</NnetIo>")
+    count = _count(stream)
+    if count not in (1, 2):
+        raise ValueError("expected an acoustic input and optional i-vector input")
+    inputs = {}
+    for _ in range(count):
+        _expect(stream, b"<NnetIo>")
+        name = _token(stream)
+        if name not in (b"input", b"ivector") or name in inputs:
+            raise ValueError(f"unknown or duplicate chain input {name!r}")
+        indexes = _indexes(stream)
+        values = _matrix(stream)
+        if len(values) != len(indexes) or not values:
+            raise ValueError("chain feature count differs from input indexes")
+        inputs[name] = indexes, values
+        _expect(stream, b"</NnetIo>")
+    if b"input" not in inputs:
+        raise ValueError("missing acoustic features in chain example")
+    input_indexes, input_features = inputs[b"input"]
     _expect(stream, b"<NumOutputs>")
     if _count(stream) != 1:
         raise ValueError("expected one supervision output per chain example")
@@ -261,7 +271,18 @@ def read_chain_batch(stream, key):
     raw_weights = _deriv_weights(stream, sequences * frames)
     deriv_weights = [raw_weights[n::sequences] for n in range(sequences)]
     _expect(stream, b"</Nnet3ChainEg>")
-    return ChainBatch(key, output_name.decode(), features, output_rows, graph, pdfs, weight, deriv_weights, narcs)
+    ivectors = []
+    if b"ivector" in inputs:
+        indexes, vectors = inputs[b"ivector"]
+        ivectors = [None] * sequences
+        for (n, t), vector in zip(indexes, vectors):
+            if n >= sequences or t != 0 or ivectors[n] is not None:
+                raise ValueError("expected one i-vector at time zero per example sequence")
+            ivectors[n] = vector
+        if any(v is None for v in ivectors):
+            raise ValueError("missing sequence i-vector in chain example")
+    return ChainBatch(key, output_name.decode(), features, output_rows, graph, pdfs, weight,
+                      deriv_weights, narcs, ivectors)
 
 
 def iter_chain_batches(stream):
@@ -278,6 +299,8 @@ def iter_chain_examples(path):
     """Yield indexed features, numerator graphs and weights from an unmerged ark."""
     with open(path, "rb") as stream:
         for batch in iter_chain_batches(stream):
+            if batch.ivectors:
+                raise ValueError("the single-input trainer cannot use chain i-vectors")
             if len(batch.features) != 1:
                 raise ValueError("expected an unmerged single-sequence chain example")
             yield ChainExample(batch.key, batch.features[0], batch.output_rows[0], batch.numerator,

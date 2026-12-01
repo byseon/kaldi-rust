@@ -3,7 +3,7 @@
 use super::*;
 use crate::gmm::BinaryModel;
 
-mod info;
+pub(super) mod info;
 
 struct Node {
     name: String,
@@ -83,17 +83,17 @@ impl Layout {
 /// Kaldi keeps double-precision sums in memory and writes float32 averages.
 #[derive(Default)]
 pub(super) struct ReluStats {
-    value_sum: Vec<f64>,
-    deriv_sum: Vec<f64>,
-    count: f64,
-    oderiv_sumsq: Vec<f64>,
-    oderiv_count: f64,
-    repaired: f64,
-    processed: f64,
+    pub(super) value_sum: Vec<f64>,
+    pub(super) deriv_sum: Vec<f64>,
+    pub(super) count: f64,
+    pub(super) oderiv_sumsq: Vec<f64>,
+    pub(super) oderiv_count: f64,
+    pub(super) repaired: f64,
+    pub(super) processed: f64,
 }
 
 impl ReluStats {
-    fn expand_averages(&mut self) {
+    pub(super) fn expand_averages(&mut self) {
         for v in self.value_sum.iter_mut().chain(&mut self.deriv_sum) {
             *v *= self.count;
         }
@@ -136,7 +136,7 @@ impl ReluStats {
         self.processed += weight * other.processed;
     }
 
-    fn write<W: Write>(&self, out: &mut W, binary: bool) -> io::Result<()> {
+    pub(super) fn write<W: Write>(&self, out: &mut W, binary: bool) -> io::Result<()> {
         let vector =
             |out: &mut W, name: &str, sums: &[f64], count: f64, rms: bool| -> io::Result<()> {
                 let scale = if count == 0. {
