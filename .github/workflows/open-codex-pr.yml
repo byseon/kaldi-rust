@@ -1,0 +1,54 @@
+name: Open a Codex pull request
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Pushed codex/ branch to review
+        required: true
+        type: string
+      title:
+        description: Pull request title
+        required: true
+        type: string
+      body:
+        description: Pull request description
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  open:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: open-codex-pr-${{ inputs.branch }}
+      cancel-in-progress: false
+    steps:
+      - name: Open or locate the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_BRANCH: ${{ inputs.branch }}
+          PR_TITLE: ${{ inputs.title }}
+          PR_BODY: ${{ inputs.body }}
+        run: |
+          set -euo pipefail
+          if [[ "$HEAD_BRANCH" != codex/* ]] || ! git check-ref-format "refs/heads/$HEAD_BRANCH"; then
+            echo "Select a valid branch starting with codex/." >&2
+            exit 1
+          fi
+
+          url=$(gh api --method GET "repos/$GH_REPO/pulls" \
+            -f state=open -f base=main -f head="$GITHUB_REPOSITORY_OWNER:$HEAD_BRANCH" \
+            --jq '.[0].html_url // empty')
+          if [[ -z "$url" ]]; then
+            url=$(gh pr create --repo "$GH_REPO" --base main --head "$HEAD_BRANCH" \
+              --title="$PR_TITLE" --body="$PR_BODY")
+          fi
+          echo "$url"
+          echo "[Open pull request]($url)" >> "$GITHUB_STEP_SUMMARY"
