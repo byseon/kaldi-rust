@@ -1,8 +1,20 @@
 # kaldi-rust
 
-[Try word alignment in Colab](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb) · [한국어 사용 안내](#한국어-사용-안내)
+[![PyPI release](https://img.shields.io/pypi/v/kaldi-rust?include_prereleases)](https://pypi.org/project/kaldi-rust/)
+[![Linux wheel CI](https://github.com/byseon/kaldi-rust/actions/workflows/build-linux-wheel.yml/badge.svg?branch=main)](https://github.com/byseon/kaldi-rust/actions/workflows/build-linux-wheel.yml)
+[![PyPI publish workflow](https://github.com/byseon/kaldi-rust/actions/workflows/publish-pypi.yml/badge.svg?branch=main)](https://github.com/byseon/kaldi-rust/actions/workflows/publish-pypi.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/byseon/kaldi-rust/blob/main/LICENSE)
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb)
 
-kaldi-rust packages Rust implementations of Kaldi speech tools as a Python wheel. It supports transcript alignment with Montreal Forced Aligner (MFA), GMM acoustic model training, six-layer chain TDNN training on CPU, and speech recognition with a word-search graph.
+Align speech to a transcript, train Kaldi acoustic models, and decode speech from Python or the command line. The Colab example plays a recording and shows the word and phone boundaries. [한국어 사용 안내](#한국어-사용-안내)
+
+| What you want to do | Prebuilt environment | Installation in an active virtual environment |
+| --- | --- | --- |
+| Run the Kaldi tools, train GMMs or train a six-layer chain TDNN on CPU | Standard CPython 3.10+, Apple Silicon macOS 11+ or x86_64 Linux with glibc 2.28+ | `uv pip install kaldi-rust` |
+| Train the basic chain TDNN on GPU | Apple Silicon with Metal (wgpu), or Linux with an NVIDIA driver (PyTorch CUDA) | Metal: `uv pip install kaldi-rust` · CUDA: `uv pip install --torch-backend=auto 'kaldi-rust[torch]'` |
+| Align a corpus with bundled MFA 3.4.4 and export Praat TextGrids | CPython 3.12 on Apple Silicon macOS 26+ | `uv pip install 'kaldi-rust[mfa]'` |
+
+Each Linux CI run reports line coverage for the Python package in its job summary. Rust and GPU execution have separate tests. [Linux test results and Python coverage](https://github.com/byseon/kaldi-rust/actions/workflows/build-linux-wheel.yml?query=branch%3Amain)
 
 ## Contents
 
@@ -181,7 +193,7 @@ From the kaldi-rust checkout with its wheel installed, run the following with th
 
 ## Install the standalone Kaldi tools
 
-Install the prebuilt wheel from PyPI on Apple Silicon (macOS 11+) or x86_64 Linux (glibc 2.28+). Both wheels support CPython 3.10 or newer. Run these commands in any directory. [PyPI package](https://pypi.org/project/kaldi-rust/)
+Install the prebuilt wheel from PyPI on Apple Silicon (macOS 11+) or x86_64 Linux (glibc 2.28+). The 0.1.0a6 core wheels support CPython 3.10 or newer. Run these commands in any directory. [PyPI package](https://pypi.org/project/kaldi-rust/)
 
 ```sh
 uv venv --python 3.12 .venv
@@ -218,7 +230,7 @@ To train with PyTorch MPS in the same environment, install the wheel's optional 
 uv pip install 'kaldi-rust[torch]'
 ```
 
-The original GPU training verification used build 1 of version 0.1.0a5.
+The GPU training measurements below used build 1 of version 0.1.0a5.
 
 ### Linux with NVIDIA CUDA
 
@@ -336,6 +348,8 @@ The second project goal is to use the port to train and evaluate ASR on utteranc
 
 Original kaldi-rust code is licensed under Apache 2.0. Kaldi, OpenFst and other third-party contributions retain their applicable licenses and notices. The wheel includes the project license and third-party notices. [Apache 2.0 license](https://github.com/byseon/kaldi-rust/blob/main/LICENSE) · [Distribution and attributions](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md)
 
+The macOS MFA wheel includes the upstream MIT notices for Kalpy and MFA, plus the Mikolov RNNLM and libc++ notices for its bundled Kaldi libraries. [Notice locations in the published wheel](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md#notices-in-the-published-macos-mfa-wheel)
+
 ## 한국어 사용 안내
 
 “Where is my brother now?”를 듣고 *brother*가 어디서 시작하는지 짐작해 보세요. Colab에서 실행하면 파형 위에 다섯 단어의 경계가 표시됩니다. 단어 하나를 골라 다시 듣거나 Praat용 TextGrid를 내려받을 수 있습니다. [Colab에서 단어 정렬 예제 열기](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb)
@@ -361,6 +375,8 @@ uv run mfa align corpus english.dict english_us_arpa.zip grids --num_jobs 1 --si
 ```
 
 Rust가 발음 그래프를 만들고 정렬하면 MFA가 단어와 음소의 시간 구간을 TextGrid에 기록합니다. [녹음·전사 준비부터 TextGrid 출력까지](#align-speech-with-montreal-forced-aligner)
+
+macOS용 MFA wheel에는 Kalpy와 MFA의 MIT 고지, 함께 배포하는 Kaldi 라이브러리의 Mikolov RNNLM·libc++ 고지가 들어 있습니다. [배포 파일 안의 고지 위치와 원문](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md#notices-in-the-published-macos-mfa-wheel)
 
 ### 녹음 한 개를 언어 태그로 정렬하기
 
@@ -416,7 +432,7 @@ uv run kaldi-rust-multilingual-align --batch recordings.jsonl
 
 ### 독립 Kaldi 도구 설치와 CPU·GPU 학습
 
-Apple Silicon Mac(macOS 11 이상)과 x86_64 Linux(glibc 2.28 이상)에서는 CPython 3.10 이상으로 아래 명령을 실행하면 됩니다. uv가 PyPI에서 환경에 맞는 wheel을 설치하므로 Rust 컴파일러나 소스 코드는 필요하지 않습니다. [PyPI 패키지](https://pypi.org/project/kaldi-rust/)
+0.1.0a6 기본 wheel은 Apple Silicon Mac(macOS 11 이상)과 x86_64 Linux(glibc 2.28 이상)에서 CPython 3.10 이상을 지원합니다. uv가 PyPI에서 환경에 맞는 wheel을 설치하므로 Rust 컴파일러나 소스 코드는 필요하지 않습니다. [PyPI 패키지](https://pypi.org/project/kaldi-rust/)
 
 ```sh
 uv venv --python 3.12 .venv-kaldi
@@ -442,4 +458,4 @@ kaldi-rust-train-chain /path/to/s5 exp/chain-cuda \
   --gpu-backend torch --torch-device cuda --limit 8 --epochs 2
 ```
 
-Google Colab의 NVIDIA Tesla T4에서 두 에포크 동안 총 17,350프레임을 처리하고 저장된 모델을 다시 불러왔습니다. [CUDA 검증 결과와 설치 조건](#linux-with-nvidia-cuda) · [CPU와 Metal 학습 명령](#training-commands)
+0.1.0a5는 Google Colab의 NVIDIA Tesla T4에서 두 에포크 동안 총 17,350프레임을 처리하고 저장된 모델을 다시 불러왔습니다. [CUDA 검증 결과와 설치 조건](#linux-with-nvidia-cuda) · [CPU와 Metal 학습 명령](#training-commands)
