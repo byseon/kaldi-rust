@@ -4,17 +4,17 @@ The wheel aligns one recording or an MFA corpus with a diagonal GMM or a matchin
 
 ## Runtime
 
-The `kaldi-rust` wheel for CPython 3.12 on Apple Silicon with macOS 26 or later includes the `mfa` executable, upstream MFA 3.4.4, Kalpy 0.10.6, Pynini 2.1.7 and their CPU libraries. The `[mfa]` extra installs MFA’s ordinary Python dependencies from PyPI. Use a new environment so it has a single owner for the `mfa` command.
+The `kaldi-rust` wheel for CPython 3.12 on Apple Silicon with macOS 26 or later includes the `mfa` executable, upstream MFA 3.4.4, Kalpy 0.10.6, Pynini 2.1.7 and their CPU libraries. The `[mfa]` extra installs MFA’s ordinary Python dependencies from PyPI. In a new project directory outside the kaldi-rust checkout, run the following commands.
 
 ```sh
-uv venv --python 3.12 .venv
-source .venv/bin/activate
-uv pip install 'kaldi-rust[mfa]'
-mfa version
-mfa align ./corpus english.dict english_us_arpa.zip ./grids
+uv init --python 3.12
+uv add 'kaldi-rust[mfa]'
+uv run mfa version
 ```
 
-uv selects the platform wheel for the running interpreter from PyPI. It requires no first-run download, Conda installation, C++ compiler or existing Kaldi installation. A model and dictionary can be passed as local files. The package uses the upstream MFA CLI for corpus setup and Praat export. `mfa align` installs this project's graph compiler and acoustic alignment worker for that invocation. Other MFA subcommands delegate to the upstream CLI. Only the alignment workflow has been verified here. A model trained with `kaldi-rust` can be packaged using `python -m kaldi_rust.mfa_model`.
+In an existing project that already declares this dependency, run `uv sync`. With the corpus, dictionary and acoustic model in place, run `uv run mfa align ./corpus english.dict english_us_arpa.zip ./grids`. [Example inputs and output](../README.md#align-speech-with-montreal-forced-aligner)
+
+uv selects the platform wheel for the running interpreter from PyPI. It requires no first-run download, Conda installation, C++ compiler or existing Kaldi installation. A model and dictionary can be passed as local files. The package uses the upstream MFA CLI for corpus setup and Praat export. `mfa align` installs this project's graph compiler and acoustic alignment worker for that invocation. Other MFA subcommands delegate to the upstream CLI. Only the alignment workflow has been verified here. A model trained with `kaldi-rust` can be packaged using `uv run python -m kaldi_rust.mfa_model`.
 
 The distribution build is documented in [the macOS builder](../tools/build_mfa_macos.sh). It compiles CPU libraries used by Kalpy for upstream functionality such as archive and interval handling. The Rust extension builds each fixed-transcript search graph and performs forced alignment.
 
@@ -25,8 +25,8 @@ On Apple Silicon macOS 26.6.2 with CPython 3.12.12, a new uv environment with an
 ## Single-recording Rust decoding
 
 ```sh
-kaldi-rust-mfa-align recording.wav transcript.lab english.dict mini-mono.zip gmm.TextGrid
-kaldi-rust-mfa-align recording.wav transcript.lab english.dict mini-mono.zip chain.TextGrid \
+uv run kaldi-rust-mfa-align recording.wav transcript.lab english.dict mini-mono.zip gmm.TextGrid
+uv run kaldi-rust-mfa-align recording.wav transcript.lab english.dict mini-mono.zip chain.TextGrid \
   --chain-model /path/to/chain/final.raw
 ```
 
@@ -37,8 +37,8 @@ With `--chain-model`, provide the **same transition-model pdf mapping, tree and 
 ## Corpus Rust decoding
 
 ```sh
-kaldi-rust-mfa-corpus-align ./corpus english.dict mini-mono.zip ./gmm-grids
-kaldi-rust-mfa-corpus-align ./corpus english.dict mini-mono.zip ./chain-grids \
+uv run kaldi-rust-mfa-corpus-align ./corpus english.dict mini-mono.zip ./gmm-grids
+uv run kaldi-rust-mfa-corpus-align ./corpus english.dict mini-mono.zip ./chain-grids \
   --chain-model /path/to/chain/final.raw
 ```
 
@@ -81,7 +81,7 @@ Use `kaldi-rust-multilingual-align` from the MFA-enabled platform wheel. It alig
 ```
 
 ```sh
-kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
+uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
 ```
 
 Each tag is a case-sensitive key. The CLI resolves short language tags (for example `ko`, `en`, `fr`, `de`, `ja`, `es`, and `zh`) or an exact installed MFA model ID, using MFA's configured acoustic and dictionary directories. For `zh`, the default pair is `mandarin_mfa` and `mandarin_china_mfa`. For `en`, both IDs are `english_us_arpa`. Install the pair once with `mfa model download acoustic MODEL_ID` and `mfa model download dictionary DICTIONARY_ID`. Alignment then runs offline. [Model installation example](../README.md#align-a-recording-with-language-tags)
@@ -100,11 +100,11 @@ Install the acoustic model and dictionary for each tag, then install a compatibl
 
 ```sh
 for model in korean_mfa english_us_arpa; do
-  mfa model download acoustic "$model"
-  mfa model download dictionary "$model"
+  uv run mfa model download acoustic "$model"
+  uv run mfa model download dictionary "$model"
 done
-mfa model download g2p korean_mfa
-kaldi-rust-multilingual-align --batch recordings.jsonl
+uv run mfa model download g2p korean_mfa
+uv run kaldi-rust-multilingual-align --batch recordings.jsonl
 ```
 
 A HiKE manifest row looks like this:
@@ -144,7 +144,7 @@ With both outer edges fixed, a sweep tested all 30 feasible splits at 10 ms inte
 ```
 
 ```sh
-kaldi-rust-codeswitch-align recording.wav words.json result.json \
+uv run kaldi-rust-codeswitch-align recording.wav words.json result.json \
   --ko-model korean_mfa.zip --ko-dict korean_mfa.dict \
   --en-model english_us_arpa.zip --en-dict english_us_arpa.dict
 ```
