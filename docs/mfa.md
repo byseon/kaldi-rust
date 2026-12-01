@@ -18,6 +18,10 @@ uv selects the platform wheel for the running interpreter from PyPI. It requires
 
 The distribution build is documented in [the macOS builder](../tools/build_mfa_macos.sh). It compiles CPU libraries used by Kalpy for upstream functionality such as archive and interval handling. The Rust extension builds each fixed-transcript search graph and performs forced alignment.
 
+## Public PyPI installation check
+
+On Apple Silicon macOS 26.6.2 with CPython 3.12.12, a new uv environment with an empty download cache installed 0.1.0a6 using `uv pip install 'kaldi-rust[mfa]'` against public PyPI. `mfa version` returned 3.4.4. The ordinary `mfa align` command aligned LibriSpeech utterances 1272-135031-0012 and 1272-135031-0014 with the English US ARPA acoustic model. The worker logs reported two transcript graphs compiled in Rust and two Rust GMM alignments. The two TextGrids matched the stock MFA reference byte for byte, including all eight word intervals and 24 phone intervals. [PyPI release](https://pypi.org/project/kaldi-rust/0.1.0a6/) · [Publishing run](https://github.com/byseon/kaldi-rust/actions/runs/46585089136)
+
 ## Single-recording Rust decoding
 
 ```sh
