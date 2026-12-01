@@ -1,0 +1,45 @@
+name: Publish kaldi-rust to PyPI
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/kaldi-rust/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Select the verified release files
+        run: |
+          cd dist
+          sha256sum --check SHA256SUMS
+          mkdir ../publish
+          python - <<'PY'
+          import hashlib, shutil, tomllib, zipfile
+          from email.parser import BytesParser
+          from pathlib import Path
+          version = tomllib.loads(Path('../Cargo.toml').read_text())['package']['version'].replace('-alpha.', 'a')
+          for row in Path('SHA256SUMS').read_text().splitlines():
+              digest, name = row.split()
+              path = Path(name)
+              if path.name != name or not name.startswith(f'kaldi_rust-{version}-') or path.suffix != '.whl':
+                  raise ValueError(name)
+              with zipfile.ZipFile(path) as wheel:
+                  metadata = BytesParser().parsebytes(wheel.read(f'kaldi_rust-{version}.dist-info/METADATA'))
+                  if metadata['Name'] != 'kaldi-rust' or metadata['Version'] != version:
+                      raise ValueError(f'wrong project or version in {name}')
+              shutil.copy2(path, '../publish')
+          PY
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          packages-dir: publish/
