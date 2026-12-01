@@ -6,40 +6,145 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/byseon/kaldi-rust/blob/main/LICENSE)
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb)
 
-Align speech to a transcript, train Kaldi acoustic models, and decode speech from Python or the command line. The Colab example plays a recording and shows the word and phone boundaries. [한국어 사용 안내](#한국어-사용-안내)
+Use kaldi-rust from Python or the command line to align speech with a transcript, train Kaldi acoustic models, and decode recordings.
 
-| What you want to do | Prebuilt environment | Installation in an active virtual environment |
+<a name="한국어-사용-안내"></a>
+
+<details>
+<summary><strong>한국어 사용 안내</strong> · 설치, 음성 정렬, CPU·GPU 학습 예제 펼치기</summary>
+
+“Where is my brother now?”를 듣고 *brother*가 어디서 시작하는지 짐작해 보세요. Colab에서 실행하면 파형 위에 다섯 단어의 경계가 표시됩니다. 단어 하나를 골라 다시 듣거나 Praat용 TextGrid를 내려받을 수 있습니다. [Colab에서 단어 정렬 예제 열기](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb)
+
+### MFA 설치
+
+macOS 26 이상인 Apple Silicon Mac에서 kaldi-rust 저장소 밖에 CPython 3.12 프로젝트를 만드세요.
+
+```sh
+mkdir mfa-demo
+cd mfa-demo
+uv init --python 3.12
+uv add 'kaldi-rust[mfa]'
+uv run mfa version
+```
+
+`uv run mfa version`은 `3.4.4`를 표시합니다. `uv add`는 의존성을 `pyproject.toml`에 등록하고 `uv.lock`을 작성한 뒤 설치까지 마칩니다. 프로젝트를 공유할 때는 이 두 파일과 `.python-version`을 함께 커밋하세요. 프로젝트를 받은 사람은 같은 플랫폼에서 `uv sync`로 잠금 파일에 기록된 버전을 설치할 수 있습니다.
+
+음성과 전사, 발음 사전, 음향 모델을 준비한 뒤 같은 디렉터리에서 실행하세요.
+
+```sh
+uv run mfa align corpus english.dict english_us_arpa.zip grids --num_jobs 1 --single_speaker
+```
+
+Rust가 발음 그래프를 만들고 정렬하면 MFA가 단어와 음소의 시간 구간을 TextGrid에 기록합니다. [녹음·전사 준비부터 TextGrid 출력까지](#align-speech-with-montreal-forced-aligner)
+
+macOS용 MFA wheel에는 Kalpy와 MFA의 MIT 고지, 함께 배포하는 Kaldi 라이브러리의 Mikolov RNNLM·libc++ 고지가 들어 있습니다. [배포 파일 안의 고지 위치와 원문](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md#notices-in-the-published-macos-mfa-wheel)
+
+### 녹음 한 개를 언어 태그로 정렬하기
+
+위에서 만든 `mfa-demo` 프로젝트 디렉터리에서 실행하세요. 다음 명령은 예제에 쓰는 세 언어의 모델과 한국어 G2P를 설치합니다.
+
+```sh
+for model in korean_mfa english_us_arpa french_mfa; do
+  uv run mfa model download acoustic "$model"
+  uv run mfa model download dictionary "$model"
+done
+uv run mfa model download g2p korean_mfa
+```
+
+녹음 내용을 UTF-8 텍스트로 적고, **언어가 바뀌는 곳에만** 태그를 붙입니다. 아래는 `recording.wav`에 “안녕 hello bonjour”가 들어 있는 경우입니다. 두 번째 명령에서 출력 확장자를 `.json`으로 바꾸면 같은 방식으로 정렬한 시간을 프로그램에서 읽을 수 있습니다.
+
+```sh
+printf '%s\n' '[ko] 안녕 [en] hello [fr] bonjour' > transcript.txt
+uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
+```
+
+- **모델 선택**. `[ko]`는 `korean_mfa`, `[en]`은 `english_us_arpa`, `[fr]`은 `french_mfa`를 선택합니다. 태그는 대소문자를 구분하며 줄이 바뀌어도 다음 태그까지 유지됩니다. `[english_mfa]`처럼 설치된 모델 ID를 직접 써도 됩니다. 함께 쓰는 음향 모델은 이 디코더가 읽을 수 있는 GMM-HMM이어야 하고 프레임 시간축이 맞아야 합니다. [모델 호환 조건](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#multilingual-alignment)
+- **단어 구분**. 일본어·중국어 등은 사전에서 찾을 단위로 띄어 씁니다. `[en]meeting[ko]을`처럼 한 어절의 접미사 앞에서도 모델을 바꿀 수 있습니다. 조사처럼 분리한 단위도 해당 언어의 사전에 있거나 발음을 직접 지정해야 합니다.
+- **경로 지정**. 한 언어만 다른 모델로 처리하려면 명령 끝에 `--model en=/path/to/model.zip --dict en=/path/to/lexicon.dict`를 붙입니다. 사전만 바꿀 때는 `--dict`만 써도 됩니다. 명시한 사전, 모델 옆의 같은 이름인 `.dict`, MFA 저장소의 사전 순서로 찾습니다. `--model`을 하나만 명시하면 단일 언어 전사는 태그를 생략할 수 있습니다.
+- **사전에 없는 단어**. 한국어는 `uv run mfa model download g2p korean_mfa`로 G2P 모델을 한 번 설치합니다. 정렬기가 태그별 미등록 어절의 최상위 발음을 자동 생성합니다. 같은 태그에서 반복되는 어절은 배치 전체에서 한 번만 생성하며, 결과는 메모리에서 재사용합니다. 사전에 있는 단어는 기존 발음과 가중치를 사용합니다. 다른 호환 모델은 `--g2p ko=/path/to/model.zip`로 지정합니다. [한국어 G2P 실행 예시](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#generate-missing-korean-pronunciations)
+- **언어 전환 경계**. 태그 정렬기는 두 언어에 음향 가중치 `0.1`을 쓰고 영어 프레임당 보정값은 `0.0`으로 둡니다. 서로 다른 언어의 모음이 이어질 때는 Praat에서 경계를 확인하세요. HiKE의 ‘서사 and’는 ‘서사’의 발음 후보를 바꿔도 경계가 2.49초였습니다. [HiKE 발음·경계 비교](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#hike-pronunciation-and-boundary-comparison)
+- **단어별 발음 직접 지정**. 입력을 단어별 JSON 배열로 바꾸고 해당 단어에 모델의 음소 기호로 `pronunciations`를 지정합니다. 그 언어의 모든 단어에 발음을 넣었다면 해당 언어의 사전을 생략할 수 있습니다.
+
+예를 들어 아래 전사를 `words.json`으로 저장한 뒤 `uv run kaldi-rust-multilingual-align recording.wav words.json result.json`을 실행합니다. 이 예제의 녹음 내용은 “안녕 hello”입니다.
+
+```json
+[
+  {"lang":"ko","word":"안녕","pronunciations":["ɐ n ɲ ʌ ŋ"]},
+  {"lang":"en","word":"hello"}
+]
+```
+
+**Praat에서 확인하려면** WAV와 TextGrid를 열고 두 객체를 함께 선택한 뒤 **View & Edit**를 누릅니다. `words`는 단어, `phones`는 음소, `language`는 각 단어에 적용한 언어입니다. 무음은 빈 구간으로 보입니다. JSON에서는 `words[].phones`에 음소별 시간이, `silence`에 무음 구간이 들어갑니다. `start`와 `end`는 녹음 시작부터의 초 단위 시간이고, 프레임 범위는 `start_frame` 이상 `end_frame` 미만입니다.
+
+### 여러 녹음을 배치로 정렬하기
+
+`recordings.jsonl`에 **한 줄당 녹음 하나**를 적습니다. 각 줄에는 `audio`와 고유한 `output` 경로가 필요합니다. 전사는 `text`에 바로 적거나 `transcript`로 외부 텍스트·JSON 파일을 지정합니다. 두 필드 중 하나만 사용합니다. 상대 경로의 기준은 JSONL 파일이 있는 디렉터리입니다.
+
+```jsonl
+{"audio":"clips/01.wav","text":"[ko] 안녕 [en] hello","output":"grids/01.TextGrid"}
+{"audio":"clips/02.wav","transcript":"clips/02.txt","output":"timings/02.json"}
+```
+
+```sh
+uv run kaldi-rust-multilingual-align --batch recordings.jsonl
+```
+
+전체 전사에서 언어 태그와 필요한 단어를 먼저 모읍니다. 서로 다른 음향 모델은 각각 한 번만 열고, 각 사전도 배치에 필요한 단어를 찾기 위해 한 번만 읽습니다. 이후 녹음을 순서대로 처리하고 각 녹음에 등장하는 언어에 대해서만 음향 특징을 계산합니다. `--model`과 `--dict`는 배치 전체에 적용됩니다. 목록이나 모델 설정 오류는 정렬을 시작하기 전에 보고될 수 있습니다. 개별 녹음 정렬 중 오류가 나면 그 지점에서 멈추며 이미 저장한 결과는 남습니다.
+
+### 독립 Kaldi 도구 설치와 CPU·GPU 학습
+
+0.1.0a6 기본 wheel은 Apple Silicon Mac(macOS 11 이상)과 x86_64 Linux(glibc 2.28 이상)에서 CPython 3.10 이상을 지원합니다. uv가 PyPI에서 환경에 맞는 wheel을 설치하므로 Rust 컴파일러나 소스 코드는 필요하지 않습니다. [PyPI 패키지](https://pypi.org/project/kaldi-rust/)
+
+```sh
+uv venv --python 3.12 .venv-kaldi
+source .venv-kaldi/bin/activate
+uv pip install kaldi-rust
+compute-mfcc-feats --help
+kaldi-rust-train-chain --help
+```
+
+Linux에서 NVIDIA GPU를 쓰려면 드라이버가 설치된 환경에서 다음 명령으로 PyTorch를 설치하고 GPU 이름을 확인하세요.
+
+```sh
+uv pip install --torch-backend=auto 'kaldi-rust[torch]'
+python -c 'import torch; print(torch.cuda.get_device_name(0))'
+```
+
+Apple Silicon에서는 기본 설치로 Metal(wgpu)을 쓸 수 있습니다. PyTorch MPS를 쓰려면 같은 환경에서 `uv pip install 'kaldi-rust[torch]'`를 실행하세요.
+
+특징과 모노폰 정렬을 준비한 mini LibriSpeech `s5` 디렉터리로 짧은 CUDA 학습을 실행합니다.
+
+```sh
+kaldi-rust-train-chain /path/to/s5 exp/chain-cuda \
+  --gpu-backend torch --torch-device cuda --limit 8 --epochs 2
+```
+
+0.1.0a5는 Google Colab의 NVIDIA Tesla T4에서 두 에포크 동안 총 17,350프레임을 처리하고 저장된 모델을 다시 불러왔습니다. [CUDA 검증 결과와 설치 조건](#linux-with-nvidia-cuda) · [CPU와 Metal 학습 명령](#training-commands)
+
+</details>
+
+## Installation
+
+Prebuilt core wheels support standard CPython 3.10+ on Apple Silicon (macOS 11+) and x86_64 Linux (glibc 2.28+). Run the command for your task in an active virtual environment.
+
+| Task | Platform | Install |
 | --- | --- | --- |
-| Run the Kaldi tools, train GMMs or train a six-layer chain TDNN on CPU | Standard CPython 3.10+, Apple Silicon macOS 11+ or x86_64 Linux with glibc 2.28+ | `uv pip install kaldi-rust` |
-| Train the basic chain TDNN on GPU | Apple Silicon with Metal (wgpu), or Linux with an NVIDIA driver (PyTorch CUDA) | Metal: `uv pip install kaldi-rust` · CUDA: `uv pip install --torch-backend=auto 'kaldi-rust[torch]'` |
-| Align a corpus with bundled MFA 3.4.4 and export Praat TextGrids | CPython 3.12 on Apple Silicon macOS 26+ | `uv pip install 'kaldi-rust[mfa]'` |
-
-Each Linux CI run reports line coverage for the Python package in its job summary. Rust and GPU execution have separate tests. [Linux test results and Python coverage](https://github.com/byseon/kaldi-rust/actions/workflows/build-linux-wheel.yml?query=branch%3Amain)
+| Kaldi tools and CPU training | Apple Silicon or Linux x86_64 | `uv pip install kaldi-rust` |
+| Basic chain TDNN on Metal (wgpu) | Apple Silicon | `uv pip install kaldi-rust` |
+| Basic chain TDNN on CUDA (PyTorch) | Linux x86_64 with an NVIDIA driver | `uv pip install --torch-backend=auto 'kaldi-rust[torch]'` |
+| Corpus alignment with bundled MFA 3.4.4 | Apple Silicon, macOS 26+, CPython 3.12 | `uv pip install 'kaldi-rust[mfa]'` |
 
 ## Contents
 
-- [Align speech with Montreal Forced Aligner](#align-speech-with-montreal-forced-aligner)
-  - [Install the wheel and MFA](#1-install-the-wheel-and-mfa)
-  - [Prepare a recording and transcript](#2-prepare-a-recording-and-transcript)
-  - [Get the acoustic model and dictionary](#3-get-the-acoustic-model-and-dictionary)
-  - [Run alignment and read the TextGrid](#4-run-alignment-and-read-the-textgrid)
-- [Align a recording with language tags](#align-a-recording-with-language-tags)
-- [Align a JSONL batch](#batch-alignment)
-- [Train and decode mini LibriSpeech on CPU](#train-and-decode-mini-librispeech-on-cpu)
-- [Install the standalone Kaldi tools](#install-the-standalone-kaldi-tools)
-- [Train a chain TDNN on CPU or GPU](#train-a-chain-tdnn-on-cpu-or-gpu)
-  - [Linux with NVIDIA CUDA](#linux-with-nvidia-cuda)
-- [Supported workflows](#supported-workflows)
-- [Compatibility milestones](#compatibility-milestones)
-- [Related implementations](#related-implementations)
-- [Speech recognition experiments](#speech-recognition-experiments)
-- [License](#license)
+- **Align speech** · [First recording to TextGrid](#align-speech-with-montreal-forced-aligner) · [Language tags](#align-a-recording-with-language-tags) · [JSONL batches](#batch-alignment)
+- **Train and decode** · [Standalone tools](#install-the-standalone-kaldi-tools) · [CPU and GPU training](#train-a-chain-tdnn-on-cpu-or-gpu) · [Six-layer CPU recipe](#train-and-decode-mini-librispeech-on-cpu)
+- **Reference** · [Supported workflows](#supported-workflows) · [Compatibility milestones](#compatibility-milestones) · [Related implementations](#related-implementations) · [Recognition experiments](#speech-recognition-experiments) · [License](#license)
 
 ## Align speech with Montreal Forced Aligner
 
-Listen to “Where is my brother now?”, see all five words on the waveform, and play just *brother*. The CPU notebook also exports the word and phone boundaries for Praat. [Open the alignment example in Colab](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb)
+Align “Where is my brother now?” with a pretrained English GMM and export word and phone boundaries as a Praat TextGrid. To hear the recording, see all five words on the waveform, and play *brother* on its own, [open the Colab example](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb).
 
-This walkthrough aligns the spoken sentence “Where is my brother now?” and produces a Praat TextGrid with a start and end time for each word and phone. MFA reads the corpus and exports the TextGrid. kaldi-rust compiles the transcript graph and aligns it against acoustic scores from a pretrained English GMM. You can run the example without training a model.
+MFA reads the corpus and exports the TextGrid. kaldi-rust compiles the transcript graph and aligns it against acoustic scores. The following four steps run the example locally.
 
 ### 1. Install the wheel and MFA
 
@@ -179,18 +284,6 @@ uv run kaldi-rust-multilingual-align --batch recordings.jsonl
 
 The command reads the transcripts first, loads each distinct acoustic model once, and scans each needed dictionary once for the batch vocabulary. It processes recordings sequentially and computes features only for the language tags in each recording. Models stay in memory until the batch finishes. Each completed output is written separately. If alignment fails on a recording, processing stops and the files already written remain available. Manifest and resource errors can be reported before any recording is processed. The same `--model` and `--dict` overrides apply to the whole batch.
 
-## Train and decode mini LibriSpeech on CPU
-
-The chain2 recipe trains a six-layer TDNN on `train-clean-5` with 40-dimensional MFCCs, online speaker i-vectors, LF-MMI and auxiliary cross-entropy. It decodes `dev-clean-2` with a Rust-built word graph. Reference transcripts are used to check coverage and to score the decoder output. The recipe reports one-best WER and two language-model scoring grids.
-
-The Rust-trained model scored **17.56% WER** on the direct output, **17.55%** on the `tgsmall` grid and **12.59%** after `tglarge` rescoring across all 1,089 development recordings (20,138 reference words). [Results and settings](https://github.com/byseon/kaldi-rust/blob/main/docs/mini-librispeech.md#six-layer-cpu-training)
-
-From the kaldi-rust checkout with its wheel installed, run the following with the pinned Kaldi source scripts, a download directory and a new work directory. [Prerequisites and restart instructions](https://github.com/byseon/kaldi-rust/blob/main/egs/mini_librispeech/chain2/README.md)
-
-```sh
-./egs/mini_librispeech/chain2/run.sh /path/to/kaldi-source /path/to/corpus /path/to/chain2-work
-```
-
 ## Install the standalone Kaldi tools
 
 Install the prebuilt wheel from PyPI on Apple Silicon (macOS 11+) or x86_64 Linux (glibc 2.28+). The 0.1.0a6 core wheels support CPython 3.10 or newer. Run these commands in any directory. [PyPI package](https://pypi.org/project/kaldi-rust/)
@@ -283,6 +376,18 @@ From a pinned upstream source checkout and a download cache, the full driver pre
 
 The default recipe trained on 500 real utterances over two epochs. The frame-averaged LF-MMI increased from −1.402817 to −0.588534 after reloading the Kaldi-readable raw network. The [chain guide](https://github.com/byseon/kaldi-rust/blob/main/egs/mini_librispeech/chain/README.md) covers settings, supported example formats and a short eight-recording run. The [benchmark](https://github.com/byseon/kaldi-rust/blob/main/docs/mini-librispeech.md) distinguishes this basic architecture from upstream stage 9.
 
+## Train and decode mini LibriSpeech on CPU
+
+The chain2 recipe trains a six-layer TDNN on `train-clean-5` with 40-dimensional MFCCs, online speaker i-vectors, LF-MMI and auxiliary cross-entropy. It decodes `dev-clean-2` with a Rust-built word graph. Reference transcripts are used to check coverage and to score the decoder output. The recipe reports one-best WER and two language-model scoring grids.
+
+The Rust-trained model scored **17.56% WER** on the direct output, **17.55%** on the `tgsmall` grid and **12.59%** after `tglarge` rescoring across all 1,089 development recordings (20,138 reference words). [Results and settings](https://github.com/byseon/kaldi-rust/blob/main/docs/mini-librispeech.md#six-layer-cpu-training)
+
+From the kaldi-rust checkout with its wheel installed, run the following with the pinned Kaldi source scripts, a download directory and a new work directory. [Prerequisites and restart instructions](https://github.com/byseon/kaldi-rust/blob/main/egs/mini_librispeech/chain2/README.md)
+
+```sh
+./egs/mini_librispeech/chain2/run.sh /path/to/kaldi-source /path/to/corpus /path/to/chain2-work
+```
+
 ## Supported workflows
 
 The wheel has run the original mini-LibriSpeech recipe through monophone, delta-triphone, LDA+MLLT and speaker-adaptive GMM training on CPU. Monophone, triphone and LDA+MLLT alignments each cover all 1,519 training utterances. The Rust graph tools compile a pronunciation lexicon and ARPA trigram into a word-search HCLG for the wheel's trained models. The acceptance runner guards the Kaldi command names so an installed C++ executable cannot silently supply a missing Rust command. See the [CPU results and reproduction commands](https://github.com/byseon/kaldi-rust/blob/main/docs/mini-librispeech.md).
@@ -319,6 +424,8 @@ Path("HCLG.fst").write_bytes(graph)
 
 With a fixed English triphone GMM, the Rust-built graph matched the 486,109,477-byte C++ graph byte for byte. Starting from the audio, both recognizers independently produced identical word sequences and word and phone timestamps for all 8,423 LibriSpeech recordings tested. Of these, the 2,864 dev-other recordings were held aside until the wheel and graphs were fixed. [Waveform comparison and full counts](https://github.com/byseon/kaldi-rust/blob/main/docs/mini-librispeech.md#compare-both-recognizers-from-raw-audio)
 
+The Linux CI job summary reports Python line coverage for the installed wheel. [Test results and coverage](https://github.com/byseon/kaldi-rust/actions/workflows/build-linux-wheel.yml?query=branch%3Amain)
+
 ## Compatibility milestones
 
 The initial upstream reference is [Kaldi at e02e35f](https://github.com/kaldi-asr/kaldi/tree/e02e35f0254bb033fab73d1df99fc34123e31d56). Compatibility is measured at the file, command, and workflow levels. For each command, compare accepted inputs and options, output artifacts, exit status, and numerical results against that reference.
@@ -349,113 +456,3 @@ The second project goal is to use the port to train and evaluate ASR on utteranc
 Original kaldi-rust code is licensed under Apache 2.0. Kaldi, OpenFst and other third-party contributions retain their applicable licenses and notices. The wheel includes the project license and third-party notices. [Apache 2.0 license](https://github.com/byseon/kaldi-rust/blob/main/LICENSE) · [Distribution and attributions](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md)
 
 The macOS MFA wheel includes the upstream MIT notices for Kalpy and MFA, plus the Mikolov RNNLM and libc++ notices for its bundled Kaldi libraries. [Notice locations in the published wheel](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md#notices-in-the-published-macos-mfa-wheel)
-
-## 한국어 사용 안내
-
-“Where is my brother now?”를 듣고 *brother*가 어디서 시작하는지 짐작해 보세요. Colab에서 실행하면 파형 위에 다섯 단어의 경계가 표시됩니다. 단어 하나를 골라 다시 듣거나 Praat용 TextGrid를 내려받을 수 있습니다. [Colab에서 단어 정렬 예제 열기](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb)
-
-### MFA 설치
-
-macOS 26 이상인 Apple Silicon Mac에서 kaldi-rust 저장소 밖에 CPython 3.12 프로젝트를 만드세요.
-
-```sh
-mkdir mfa-demo
-cd mfa-demo
-uv init --python 3.12
-uv add 'kaldi-rust[mfa]'
-uv run mfa version
-```
-
-`uv run mfa version`은 `3.4.4`를 표시합니다. `uv add`는 의존성을 `pyproject.toml`에 등록하고 `uv.lock`을 작성한 뒤 설치까지 마칩니다. 프로젝트를 공유할 때는 이 두 파일과 `.python-version`을 함께 커밋하세요. 프로젝트를 받은 사람은 같은 플랫폼에서 `uv sync`로 잠금 파일에 기록된 버전을 설치할 수 있습니다.
-
-음성과 전사, 발음 사전, 음향 모델을 준비한 뒤 같은 디렉터리에서 실행하세요.
-
-```sh
-uv run mfa align corpus english.dict english_us_arpa.zip grids --num_jobs 1 --single_speaker
-```
-
-Rust가 발음 그래프를 만들고 정렬하면 MFA가 단어와 음소의 시간 구간을 TextGrid에 기록합니다. [녹음·전사 준비부터 TextGrid 출력까지](#align-speech-with-montreal-forced-aligner)
-
-macOS용 MFA wheel에는 Kalpy와 MFA의 MIT 고지, 함께 배포하는 Kaldi 라이브러리의 Mikolov RNNLM·libc++ 고지가 들어 있습니다. [배포 파일 안의 고지 위치와 원문](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md#notices-in-the-published-macos-mfa-wheel)
-
-### 녹음 한 개를 언어 태그로 정렬하기
-
-위에서 만든 `mfa-demo` 프로젝트 디렉터리에서 실행하세요. 다음 명령은 예제에 쓰는 세 언어의 모델과 한국어 G2P를 설치합니다.
-
-```sh
-for model in korean_mfa english_us_arpa french_mfa; do
-  uv run mfa model download acoustic "$model"
-  uv run mfa model download dictionary "$model"
-done
-uv run mfa model download g2p korean_mfa
-```
-
-녹음 내용을 UTF-8 텍스트로 적고, **언어가 바뀌는 곳에만** 태그를 붙입니다. 아래는 `recording.wav`에 “안녕 hello bonjour”가 들어 있는 경우입니다. 두 번째 명령에서 출력 확장자를 `.json`으로 바꾸면 같은 방식으로 정렬한 시간을 프로그램에서 읽을 수 있습니다.
-
-```sh
-printf '%s\n' '[ko] 안녕 [en] hello [fr] bonjour' > transcript.txt
-uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
-```
-
-- **모델 선택**. `[ko]`는 `korean_mfa`, `[en]`은 `english_us_arpa`, `[fr]`은 `french_mfa`를 선택합니다. 태그는 대소문자를 구분하며 줄이 바뀌어도 다음 태그까지 유지됩니다. `[english_mfa]`처럼 설치된 모델 ID를 직접 써도 됩니다. 함께 쓰는 음향 모델은 이 디코더가 읽을 수 있는 GMM-HMM이어야 하고 프레임 시간축이 맞아야 합니다. [모델 호환 조건](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#multilingual-alignment)
-- **단어 구분**. 일본어·중국어 등은 사전에서 찾을 단위로 띄어 씁니다. `[en]meeting[ko]을`처럼 한 어절의 접미사 앞에서도 모델을 바꿀 수 있습니다. 조사처럼 분리한 단위도 해당 언어의 사전에 있거나 발음을 직접 지정해야 합니다.
-- **경로 지정**. 한 언어만 다른 모델로 처리하려면 명령 끝에 `--model en=/path/to/model.zip --dict en=/path/to/lexicon.dict`를 붙입니다. 사전만 바꿀 때는 `--dict`만 써도 됩니다. 명시한 사전, 모델 옆의 같은 이름인 `.dict`, MFA 저장소의 사전 순서로 찾습니다. `--model`을 하나만 명시하면 단일 언어 전사는 태그를 생략할 수 있습니다.
-- **사전에 없는 단어**. 한국어는 `uv run mfa model download g2p korean_mfa`로 G2P 모델을 한 번 설치합니다. 정렬기가 태그별 미등록 어절의 최상위 발음을 자동 생성합니다. 같은 태그에서 반복되는 어절은 배치 전체에서 한 번만 생성하며, 결과는 메모리에서 재사용합니다. 사전에 있는 단어는 기존 발음과 가중치를 사용합니다. 다른 호환 모델은 `--g2p ko=/path/to/model.zip`로 지정합니다. [한국어 G2P 실행 예시](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#generate-missing-korean-pronunciations)
-- **언어 전환 경계**. 태그 정렬기는 두 언어에 음향 가중치 `0.1`을 쓰고 영어 프레임당 보정값은 `0.0`으로 둡니다. 서로 다른 언어의 모음이 이어질 때는 Praat에서 경계를 확인하세요. HiKE의 ‘서사 and’는 ‘서사’의 발음 후보를 바꿔도 경계가 2.49초였습니다. [HiKE 발음·경계 비교](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#hike-pronunciation-and-boundary-comparison)
-- **단어별 발음 직접 지정**. 입력을 단어별 JSON 배열로 바꾸고 해당 단어에 모델의 음소 기호로 `pronunciations`를 지정합니다. 그 언어의 모든 단어에 발음을 넣었다면 해당 언어의 사전을 생략할 수 있습니다.
-
-예를 들어 아래 전사를 `words.json`으로 저장한 뒤 `uv run kaldi-rust-multilingual-align recording.wav words.json result.json`을 실행합니다. 이 예제의 녹음 내용은 “안녕 hello”입니다.
-
-```json
-[
-  {"lang":"ko","word":"안녕","pronunciations":["ɐ n ɲ ʌ ŋ"]},
-  {"lang":"en","word":"hello"}
-]
-```
-
-**Praat에서 확인하려면** WAV와 TextGrid를 열고 두 객체를 함께 선택한 뒤 **View & Edit**를 누릅니다. `words`는 단어, `phones`는 음소, `language`는 각 단어에 적용한 언어입니다. 무음은 빈 구간으로 보입니다. JSON에서는 `words[].phones`에 음소별 시간이, `silence`에 무음 구간이 들어갑니다. `start`와 `end`는 녹음 시작부터의 초 단위 시간이고, 프레임 범위는 `start_frame` 이상 `end_frame` 미만입니다.
-
-### 여러 녹음을 배치로 정렬하기
-
-`recordings.jsonl`에 **한 줄당 녹음 하나**를 적습니다. 각 줄에는 `audio`와 고유한 `output` 경로가 필요합니다. 전사는 `text`에 바로 적거나 `transcript`로 외부 텍스트·JSON 파일을 지정합니다. 두 필드 중 하나만 사용합니다. 상대 경로의 기준은 JSONL 파일이 있는 디렉터리입니다.
-
-```jsonl
-{"audio":"clips/01.wav","text":"[ko] 안녕 [en] hello","output":"grids/01.TextGrid"}
-{"audio":"clips/02.wav","transcript":"clips/02.txt","output":"timings/02.json"}
-```
-
-```sh
-uv run kaldi-rust-multilingual-align --batch recordings.jsonl
-```
-
-전체 전사에서 언어 태그와 필요한 단어를 먼저 모읍니다. 서로 다른 음향 모델은 각각 한 번만 열고, 각 사전도 배치에 필요한 단어를 찾기 위해 한 번만 읽습니다. 이후 녹음을 순서대로 처리하고 각 녹음에 등장하는 언어에 대해서만 음향 특징을 계산합니다. `--model`과 `--dict`는 배치 전체에 적용됩니다. 목록이나 모델 설정 오류는 정렬을 시작하기 전에 보고될 수 있습니다. 개별 녹음 정렬 중 오류가 나면 그 지점에서 멈추며 이미 저장한 결과는 남습니다.
-
-### 독립 Kaldi 도구 설치와 CPU·GPU 학습
-
-0.1.0a6 기본 wheel은 Apple Silicon Mac(macOS 11 이상)과 x86_64 Linux(glibc 2.28 이상)에서 CPython 3.10 이상을 지원합니다. uv가 PyPI에서 환경에 맞는 wheel을 설치하므로 Rust 컴파일러나 소스 코드는 필요하지 않습니다. [PyPI 패키지](https://pypi.org/project/kaldi-rust/)
-
-```sh
-uv venv --python 3.12 .venv-kaldi
-source .venv-kaldi/bin/activate
-uv pip install kaldi-rust
-compute-mfcc-feats --help
-kaldi-rust-train-chain --help
-```
-
-Linux에서 NVIDIA GPU를 쓰려면 드라이버가 설치된 환경에서 다음 명령으로 PyTorch를 설치하고 GPU 이름을 확인하세요.
-
-```sh
-uv pip install --torch-backend=auto 'kaldi-rust[torch]'
-python -c 'import torch; print(torch.cuda.get_device_name(0))'
-```
-
-Apple Silicon에서는 기본 설치로 Metal(wgpu)을 쓸 수 있습니다. PyTorch MPS를 쓰려면 같은 환경에서 `uv pip install 'kaldi-rust[torch]'`를 실행하세요.
-
-특징과 모노폰 정렬을 준비한 mini LibriSpeech `s5` 디렉터리로 짧은 CUDA 학습을 실행합니다.
-
-```sh
-kaldi-rust-train-chain /path/to/s5 exp/chain-cuda \
-  --gpu-backend torch --torch-device cuda --limit 8 --epochs 2
-```
-
-0.1.0a5는 Google Colab의 NVIDIA Tesla T4에서 두 에포크 동안 총 17,350프레임을 처리하고 저장된 모델을 다시 불러왔습니다. [CUDA 검증 결과와 설치 조건](#linux-with-nvidia-cuda) · [CPU와 Metal 학습 명령](#training-commands)
