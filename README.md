@@ -1,6 +1,6 @@
 # kaldi-rust
 
-[한국어 사용 안내](#한국어-사용-안내)
+[Try word alignment in Colab](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb) · [한국어 사용 안내](#한국어-사용-안내)
 
 kaldi-rust packages Rust implementations of Kaldi speech tools as a Python wheel. It supports transcript alignment with Montreal Forced Aligner (MFA), GMM acoustic model training, basic chain TDNN training, and speech recognition with a word-search graph.
 
