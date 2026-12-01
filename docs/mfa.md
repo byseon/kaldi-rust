@@ -127,6 +127,117 @@ In row 44, open the WAV and TextGrid together in Praat and zoom to **2.48–2.79
 
 With both outer edges fixed, a sweep tested all 30 feasible splits at 10 ms intervals and optimized the HMM state paths for each split. The 2.52 s split ranked second. Relative to 2.49 s, it gained 1.95 in transition log score and lost 3.44 in scaled acoustic log score, for a net loss of 1.49. Lowering the Korean acoustic scale to 0.09 in this diagnostic moved the optimum to 2.65 s. These candidate times illustrate sensitivity to model weighting on one recording. A human reference boundary would be needed to estimate timing error.
 
+### Per-language G2P engines
+
+By default, `kaldi-rust-multilingual-align` resolves each non-manual token from the tag's MFA dictionary and falls back to MFA G2P (`mfa`) on dictionary misses. It also supports three optional external G2P engines (`espeak-ng`, `g2pk2`, and `epitran`) that can be set globally or per language tag. When an explicit external engine is configured for a tag, **every non-manual token** of that tag uses that engine, even if the word is in a dictionary.
+
+| Engine | Wheel extra | Supported languages / acoustic models | Notes |
+| --- | --- | --- | --- |
+| `mfa` (default) | `[mfa]` | Installed MFA models with a compatible G2P archive | Uses the tag's MFA dictionary first, then MFA G2P on misses. Override the local archive path per tag with `--g2p TAG=PATH`. |
+| `espeak-ng` | `[mfa,g2p-espeak]` | French (`fr` / `french_mfa`), Spanish (`es` / `spanish_mfa`), Korean (`ko` / `korean_mfa`) | Uses `phonemizer` with `espeakng-loader`, which bundles the eSpeak NG engine, shared library, and data files. |
+| `g2pk2` | `[mfa,g2p-korean]` | Korean (`ko` / `korean_mfa`) | Applies Korean phonological rules (such as liaison and nasalization) and maps output to `korean_mfa` phones. Requires `python-mecab-ko` and its MeCab dictionary on a supported OS, plus NLTK `cmudict`. |
+| `epitran` | `[mfa,g2p-epitran]` | Spanish (`es` / `spanish_mfa`, `spa-Latn` only) | Preserves compound IPA symbols (such as `tʃ`, `t̪`, `d̪`). Unsupported language–script combinations fail with an explicit error. |
+
+#### Setup in a fresh uv environment
+
+The MFA native bindings target Apple Silicon (`arm64`) macOS 26 or later with CPython 3.12. In a new project directory, pin Python 3.12 and install a local candidate wheel with `[mfa]` plus whichever G2P extras you need (verified runtime versions: CPython 3.12.12, `espeakng-loader` 0.2.4, `g2pk2` 0.0.3, `epitran` 1.35.3):
+
+```sh
+uv init --python 3.12
+uv python pin 3.12
+uv add '<path-to-candidate-wheel>[mfa,g2p-espeak,g2p-korean,g2p-epitran]'
+```
+
+You can also install only the extra you need alongside `mfa` (for example `[mfa,g2p-espeak]`, `[mfa,g2p-korean]`, or `[mfa,g2p-epitran]`). When using `g2pk2`, download NLTK's `cmudict` corpus once before running offline:
+
+```sh
+uv run python -m nltk.downloader cmudict
+```
+
+Download the stock MFA acoustic models for the languages you plan to align. A pronunciation dictionary is only needed for tags left on the default `mfa` workflow—tags routed to an external engine (such as Spanish with `espeak-ng` or `epitran`, French with `espeak-ng`, or Korean with `g2pk2` or `espeak-ng`) need only their acoustic model:
+
+```sh
+uv run mfa model download acoustic french_mfa
+uv run mfa model download acoustic spanish_mfa
+uv run mfa model download acoustic korean_mfa
+uv run mfa model download acoustic english_us_arpa
+uv run mfa model download dictionary english_us_arpa
+```
+
+#### CLI options and behavior
+
+- `--g2p-engine NAME` sets the default G2P engine (`mfa`, `espeak-ng`, `g2pk2`, or `epitran`) for tags without a tag-specific override.
+- `--g2p-engine TAG=NAME` (repeatable) selects the G2P engine for a specific language tag (for example, `--g2p-engine ko=g2pk2` or `--g2p-engine ko=espeak-ng`). It can be combined with a global default or used alone while leaving other tags on `mfa`.
+- `--g2p-voice TAG=VOICE` selects an engine voice or dialect for a tag (for example, `es=es-419` or `fr=fr-fr` with `espeak-ng`).
+- `--g2p TAG=PATH` remains available to point the default `mfa` engine at a specific local MFA G2P model archive for that tag.
+
+The same default engine, per-tag override, voice selection, precedence rules, and error checks apply in both the CLI and the Python multilingual alignment interface.
+
+- **Precedence:** Explicit per-token pronunciations in JSON input **always win**, taking priority over both dictionaries and any configured G2P engine. For all other (non-manual) tokens:
+  - **No explicit external engine (default `mfa`):** Look up the tag's MFA dictionary first, then fall back to MFA G2P on dictionary misses.
+  - **Explicit external engine (`espeak-ng`, `g2pk2`, or `epitran`):** Every non-manual token of that tag uses the selected external engine, even if the word is in a dictionary. Dictionary lookup is bypassed and no dictionary file is needed for that tag (for example, no Spanish dictionary is needed with `espeak-ng` or `epitran`).
+- **Span processing and word boundaries:** External engines process contiguous same-tag non-manual text as a sentence/span while preserving input word order and word boundaries for alignment timestamps. Spans break at recording boundaries, language-tag changes, and tokens with explicit manual pronunciations. If span output produces ambiguous or mismatched word boundaries, alignment fails with an explicit error.
+- **Native MFA phone normalization and limits:** External IPA or Hangul outputs are normalized to the target acoustic model's native MFA phone alphabet (such as `french_mfa`, `spanish_mfa`, or `korean_mfa`) so that model can score them. This normalization does not create a universal IPA alphabet and does not erase alternate pronunciations—explicit per-token alternatives (and dictionary variants on default `mfa` tags) remain intact, and symbol mapping does not eliminate speaker pronunciation variation. Selecting an external G2P engine does not by itself solve forced-alignment timing accuracy, which still depends on the acoustic model, speaking variation, acoustic scaling, and cross-language weighting. Unknown engine names, missing optional extras, unsupported language–script combinations, or symbols that cannot be mapped to the target acoustic model's phone inventory fail with an error naming the tag, word, or symbol.
+- **Outputs:** `.TextGrid` output keeps the backward-compatible `words`, `phones`, and `language` tiers unchanged. `.json` output records a per-word `pronunciation_source` field with one of the literal values `explicit`, `dictionary`, `mfa`, `espeak-ng`, `g2pk2`, or `epitran`.
+
+#### Examples
+
+Monolingual French (transcript tagged `[fr] ...`) with eSpeak NG (only the `french_mfa` acoustic model is needed):
+
+```sh
+uv run kaldi-rust-multilingual-align french.wav french.txt french.json \
+  --g2p-engine espeak-ng \
+  --g2p-voice fr=fr-fr
+```
+
+Monolingual Spanish (transcript tagged `[es] ...`) with the `spanish_mfa` acoustic model (no Spanish dictionary is needed when using `espeak-ng` or `epitran`):
+
+```sh
+# eSpeak NG (Latin American Spanish voice)
+uv run kaldi-rust-multilingual-align spanish.wav spanish.txt spanish.json \
+  --g2p-engine espeak-ng \
+  --g2p-voice es=es-419
+
+# Epitran (maps es to spa-Latn; spa-Latn only)
+uv run kaldi-rust-multilingual-align spanish.wav spanish.txt spanish.json \
+  --g2p-engine epitran
+```
+
+Mixed Korean–English (transcript tagged `[en] ... [ko] ...`) with `korean_mfa` and `english_us_arpa`, routing every non-manual Korean token (as contiguous `[ko]` spans) to `g2pk2` or `espeak-ng` while leaving `[en]` on the default MFA dictionary and MFA G2P fallback:
+
+```sh
+# Korean spans via g2pK2; inspect per-word pronunciation_source in JSON
+uv run kaldi-rust-multilingual-align mixed.wav mixed.txt mixed.json \
+  --g2p-engine ko=g2pk2
+
+# Korean spans via eSpeak NG; export backward-compatible Praat TextGrid
+uv run kaldi-rust-multilingual-align mixed.wav mixed.txt mixed.TextGrid \
+  --g2p-engine ko=espeak-ng
+```
+
+The same `--g2p-engine` and `--g2p-voice` options also apply to `--batch recordings.jsonl`.
+
+### Verification on recorded speech
+
+A fresh uv project on Apple Silicon macOS 26 ran the multilingual CLI from the locally built CPython 3.12 wheel with MFA 3.4.4, phonemizer 3.6.0, espeakng-loader 0.2.4, g2pk2 0.0.3 and Epitran 1.35.3. The checks covered transcript word order, pronunciation source, each phone’s membership in its acoustic model, and contiguous positive-duration phone intervals within each word. The mixed g2pK2 TextGrid matched the JSON word, phone and language tiers.
+
+| Recording | Pronunciation choice | Words | Phones |
+| --- | --- | ---: | ---: |
+| FLEURS fr_fr, 10531118780197997906 | French eSpeak NG | 23 | 74 |
+| FLEURS es_419, 10040732815262830552 | Spanish eSpeak NG | 34 | 159 |
+| FLEURS es_419, 10040732815262830552 | Spanish Epitran | 34 | 159 |
+| FLEURS ko_kr, 10171268745771502507 | Korean g2pK2 | 8 | 48 |
+| FLEURS ko_kr, 11382229272924817304 | Korean eSpeak NG | 16 | 118 |
+| HiKE test row 20 | Korean g2pK2, English dictionary | 5 | 24 |
+| HiKE test row 20 | Korean eSpeak NG, English dictionary | 5 | 24 |
+| HiKE test row 20 | Default MFA for both tags | 5 | 24 |
+
+On the eight-word Korean recording, a manual pronunciation at the fourth word split g2pK2 input into two calls containing three and four words. Every other word used g2pK2, including dictionary entries. On HiKE row 20 the default MFA path reproduced the word and phone frame boundaries of the published 0.1.0a6 wheel. An additional Spanish run used the acoustic archive and Epitran in an empty MFA model store.
+
+The same eight-word Korean input produced six eSpeak word groups. The CLI rejected that input before writing intervals. The table records structural and regression checks. Timing accuracy against human labels requires a separate evaluation.
+
+[FLEURS recordings](https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd) · [HiKE recordings](https://huggingface.co/datasets/thetaone-ai/HiKE/tree/255609b24005e1fcce3f8b3a452260aaf2872cc9)
+
 ## Korean–English alignment with two pretrained GMMs
 
 `kaldi-rust-codeswitch-align` takes a full recording, a UTF-8 JSON transcript, and a model and MFA-format dictionary for each language. Install the MFA-enabled platform wheel as described above. Tag each word with the language whose acoustic model should score it. This example uses English ARPA phone symbols.

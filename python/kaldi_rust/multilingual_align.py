@@ -9,10 +9,18 @@ import re
 import tempfile
 
 from .codeswitch import _validate, alignment_session
+from .g2p import (
+    DICTIONARY_IDS,
+    G2PConfig,
+    LANG,
+    build_g2p_config,
+    generate_mfa_oovs,
+    parse_g2p_engines,
+    parse_g2p_voices,
+)
 
 
 # Model keys can name a language, dialect, or a particular acoustic inventory.
-LANG = r'[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*'
 TAG = re.compile(r'\[(' + LANG + r')\]')
 EDGE_PUNCTUATION = '.,!?;:，。！？、；：“”"…'
 
@@ -34,7 +42,6 @@ MODEL_IDS = {
     'uk': 'ukrainian_mfa', 'uz': 'uzbek_cv', 'vi': 'vietnamese_mfa',
     'zh': 'mandarin_mfa',
 }
-DICTIONARY_IDS = {'mandarin_mfa': 'mandarin_china_mfa'}
 
 
 def tagged_words(text, default_lang=None):
@@ -69,82 +76,63 @@ def model_paths(bindings):
     return paths
 
 
-def resolve_resources(words, models, dictionaries):
+def resolve_resources(words, models, dictionaries, *, g2p_config=None):
     """Look up only the model and dictionary pairs used in this recording."""
-    from montreal_forced_aligner.models import AcousticModel, DictionaryModel
-
     _validate(words)
+    config = G2PConfig() if g2p_config is None else build_g2p_config(g2p_engine=g2p_config)
     languages = dict.fromkeys(w['lang'] for w in words)
-    needs_dictionary = {w['lang'] for w in words if 'pronunciations' not in w}
+    for lang in languages:
+        if not re.fullmatch(LANG, lang):
+            raise ValueError(f'invalid language key {lang!r}')
+    config.validate_for_tags(languages.keys(), allowed_tags=models.keys())
+    needs_dictionary = {
+        w['lang'] for w in words
+        if 'pronunciations' not in w and not config.is_external(w['lang'])
+    }
     unused = dictionaries.keys() - languages.keys() - models.keys()
     if unused:
         raise ValueError('dictionary supplied for unknown tag: ' + ', '.join(sorted(unused)))
     resolved_models = {}
     resolved_dicts = {}
     for lang in languages:
-        if not re.fullmatch(LANG, lang):
-            raise ValueError(f'invalid language key {lang!r}')
         model_id = MODEL_IDS.get(lang, lang)
         model = models.get(lang)
         if model is None:
+            from montreal_forced_aligner.models import AcousticModel
             model = AcousticModel.get_pretrained_path(model_id)
             if model is None:
                 raise ValueError(f'[{lang}] acoustic model {model_id!r} is not installed. '
                                  f'Use --model {lang}=PATH or install it with mfa model download acoustic {model_id}')
+        else:
+            model = Path(model)
+            if not model.exists():
+                raise ValueError(f'[{lang}] acoustic model not found: {model}')
         resolved_models[lang] = model
+        if lang in config.mfa_models and not config.mfa_models[lang].exists():
+            raise ValueError(f'[{lang}] G2P model not found: {config.mfa_models[lang]}')
         if lang not in needs_dictionary:
             continue
         dictionary = dictionaries.get(lang)
         if dictionary is None:
             dictionary = model.with_suffix('.dict')
             if not dictionary.is_file():
+                from montreal_forced_aligner.models import DictionaryModel
                 dictionary_id = DICTIONARY_IDS.get(model.stem, model.stem)
                 dictionary = DictionaryModel.get_pretrained_path(dictionary_id)
                 if dictionary is None:
                     raise ValueError(f'[{lang}] missing dictionary {dictionary_id!r}. '
                                      f'Use --dict {lang}=PATH or mfa model download dictionary {dictionary_id}')
+        else:
+            dictionary = Path(dictionary)
+            if not dictionary.is_file():
+                raise ValueError(f'[{lang}] dictionary not found: {dictionary}')
         resolved_dicts[lang] = dictionary
     return resolved_models, resolved_dicts
 
 
 def generate_oovs(lang, words, *, models, overrides):
     """Predict one complete pronunciation for each missing word in this tag."""
-    from montreal_forced_aligner.g2p.generator import PyniniGenerator, clean_up_word
-    from montreal_forced_aligner.models import G2PModel
-    from pynini.lib import rewrite
-
-    path = overrides.get(lang)
-    if path is None:
-        acoustic_id = models[lang].stem
-        model_id = DICTIONARY_IDS.get(acoustic_id, acoustic_id)
-        path = G2PModel.get_pretrained_path(model_id)
-        if path is None:
-            raise ValueError(f'[{lang}] {words[0]!r} needs a pronunciation. Install a matching G2P '
-                             f'with mfa model download g2p {model_id} if available, use '
-                             f'--g2p {lang}=PATH, or supply pronunciations in the transcript.')
-    if not path.exists():
-        raise ValueError(f'[{lang}] G2P model not found: {path}')
-    entries = {}
-    with tempfile.TemporaryDirectory() as directory:
-        model = G2PModel(path, root_directory=Path(directory))
-        generator = PyniniGenerator(g2p_model=model, num_pronunciations=1)
-        generator.setup()
-        for word in words:
-            cleaned, unknown = clean_up_word(word, model.meta['graphemes'],
-                                             unicode_decomposition=model.meta['unicode_decomposition'])
-            if unknown or not cleaned:
-                raise ValueError(f'[{lang}] G2P {path.name} cannot cover {word!r}; '
-                                 'supply a dictionary entry or explicit pronunciations')
-            try:
-                predictions = generator.rewriter(cleaned)
-            except rewrite.Error:
-                predictions = []
-            if not predictions or not predictions[0].pronunciation.split():
-                raise ValueError(f'[{lang}] G2P {path.name} produced no pronunciation for {word!r}; '
-                                 'supply a dictionary entry or explicit pronunciations')
-            entries[word] = {tuple(predictions[0].pronunciation.split()): 1.0}
-    print(f'[{lang}] {path.name}: generated pronunciations for {len(entries)} distinct OOV(s)', file=sys.stderr)
-    return entries
+    return generate_mfa_oovs(lang, words, models=models, overrides=overrides)
 
 
 def write_textgrid(result, path):
@@ -240,7 +228,11 @@ def main(argv=None):
     parser.add_argument('--dict', dest='dictionaries', action='append', default=[], metavar='LANG=PATH',
                         help='override the dictionary for this tag')
     parser.add_argument('--g2p', action='append', default=[], metavar='LANG=PATH',
-                        help='override the installed G2P model for missing words in this tag')
+                        help='override the installed MFA G2P model for missing words in this tag')
+    parser.add_argument('--g2p-engine', action='append', default=[], metavar='ENGINE|LANG=ENGINE',
+                        help='G2P engine globally (NAME) or per tag (LANG=NAME): mfa, espeak-ng, g2pk2, epitran')
+    parser.add_argument('--g2p-voice', action='append', default=[], metavar='LANG=VOICE',
+                        help='override the external G2P voice or language/script code for this tag')
     args = parser.parse_args(argv)
     paths = (args.audio, args.transcript, args.output)
     if (args.batch and any(paths)) or (not args.batch and not all(paths)):
@@ -248,6 +240,15 @@ def main(argv=None):
     try:
         models = model_paths(args.model)
         dictionaries = model_paths(args.dictionaries)
+        overrides = model_paths(args.g2p)
+        default_engine, engine_overrides = parse_g2p_engines(args.g2p_engine)
+        voice_overrides = parse_g2p_voices(args.g2p_voice)
+        g2p_config = build_g2p_config(
+            g2p_engine=default_engine,
+            g2p_engines=engine_overrides,
+            g2p_voices=voice_overrides,
+            g2p_models=overrides,
+        )
         default_lang = next(iter(models)) if len(models) == 1 else None
         if args.batch:
             jobs = read_batch(args.batch, default_lang)
@@ -258,16 +259,16 @@ def main(argv=None):
         from .mfa_runtime import use_cli_runtime
         use_cli_runtime('kaldi_rust.multilingual_align', sys.argv[1:] if argv is None else argv)
         vocabulary = [word for job in jobs for word in job.words]
-        models, dictionaries = resolve_resources(vocabulary, models, dictionaries)
-        overrides = model_paths(args.g2p)
+        models, dictionaries = resolve_resources(vocabulary, models, dictionaries, g2p_config=g2p_config)
         if overrides.keys() - models.keys():
             raise ValueError('G2P supplied for unknown tag: ' + ', '.join(sorted(overrides.keys() - models.keys())))
         generate = partial(generate_oovs, models=models, overrides=overrides)
-        with alignment_session(vocabulary, models, dictionaries, generate_oovs=generate) as align:
+        with alignment_session(vocabulary, models, dictionaries, generate_oovs=generate,
+                               g2p_engine=g2p_config.for_tags(models.keys())) as align:
             for audio, words, output in jobs:
                 try:
                     write_result(align(audio, words, score_candidates=False), output)
-                except (OSError, ValueError, RuntimeError) as exc:
+                except (OSError, ValueError, ImportError, RuntimeError) as exc:
                     raise ValueError(f'{audio}: {exc}') from exc
     except (OSError, ValueError, ImportError, RuntimeError) as exc:
         parser.exit(1, f'{parser.prog}: {exc}\n')

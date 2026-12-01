@@ -28,6 +28,9 @@ mfa = [
     "praatio>=6.0.0", "pyyaml", "requests", "rich", "rich-click", "scikit-learn",
     "seaborn", "soundfile", "sqlalchemy>=2.0", "tqdm",
 ]
+g2p-espeak = ["phonemizer>=3.6.0", "espeakng-loader>=0.2.4"]
+g2p-korean = ["g2pk2", "python-mecab-ko; sys_platform != 'win32'"]
+g2p-epitran = ["epitran"]
 
 [project.scripts]
 mfa = "kaldi_rust.mfa_command:main"
