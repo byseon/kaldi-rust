@@ -1,4 +1,4 @@
-"""Train a CPU LF-MMI TDNN on aligned Kaldi feature archives."""
+"""Train an LF-MMI TDNN on aligned Kaldi feature archives."""
 import argparse
 from contextlib import closing
 import gzip
@@ -14,6 +14,7 @@ from . import _native
 from .cli import _records
 from .feature_cli import _Locations
 from .phone_cli import _archive_vectors
+from .training_device import add_device_arguments, configure_device, device_request
 
 
 def _table(path, root, *, locations=False, limit=None):
@@ -93,6 +94,7 @@ def train(args, work):
 
         net = _native.ChainTdnn(len(features(keys[0])[0]), args.hidden_dim,
                                 num_pdfs, [-1, 0, 1], args.seed)
+        device = configure_device(net, getattr(args, "device_request", None))
         net.save(work / "initial.raw")
 
         def objective(network):
@@ -123,7 +125,7 @@ def train(args, work):
         return hashlib.sha256((work / name).read_bytes()).hexdigest()
 
     report = {
-        "backend": "Rust CPU LF-MMI TDNN", "utterances": len(keys), "frames_per_epoch": frames,
+        **device, "utterances": len(keys), "frames_per_epoch": frames,
         "epochs": args.epochs, "processed_training_frames": frames * args.epochs,
         "features": "speaker mean and variance normalized MFCCs",
         "input_dim": net.input_dim, "hidden_dim": net.hidden_dim, "num_pdfs": num_pdfs,
@@ -154,6 +156,7 @@ def publish(args, trainer):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
+    add_device_arguments(p)
     p.add_argument("recipe_dir", type=Path, help="prepared Kaldi s5 directory")
     p.add_argument("output", type=Path, help="new experiment directory")
     p.add_argument("--data-dir", type=Path, default=Path("data/train_500short"))
@@ -166,6 +169,7 @@ def main(argv=None):
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--leaky-hmm-coefficient", type=float, default=0.0)
     args = p.parse_args(argv)
+    args.device_request = device_request(p, args)
     if args.epochs <= 0 or args.hidden_dim <= 0 or (args.limit is not None and args.limit <= 0):
         p.error("epochs, hidden dimension and limit must be positive")
     if not math.isfinite(args.learning_rate) or args.learning_rate <= 0 or args.seed < 0:

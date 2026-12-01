@@ -35,7 +35,7 @@ The in-process Rust lexicon builder reads the prepared pronunciation text direct
 
 The stage-7 silence-probability lexicon also matched a fresh reference compilation byte-for-byte (48,642,610 bytes). Pass `--word-dependent` to rebuild this dictionary.
 
-The in-process Rust API `kaldi_rust.build_hclg` takes the two binary FSTs, tree, acoustic model and phone disambiguation IDs. It builds a static ConstFst without invoking the recipe or any external FST programs. See the [Python example](../README.md#what-runs-today).
+The in-process Rust API `kaldi_rust.build_hclg` takes the two binary FSTs, tree, acoustic model and phone disambiguation IDs. It builds a static ConstFst without invoking the recipe or any external FST programs. See the [Python example](../README.md#supported-workflows).
 
 | Rust-trained model | Rust HCLG size | Native graph WER | Rust graph WER | Identical held-out transcripts |
 | --- | ---: | ---: | ---: | ---: |

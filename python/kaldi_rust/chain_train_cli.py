@@ -1,4 +1,4 @@
-"""CPU nnet3-chain-train and nnet3-chain-train2 for affine–ReLU–affine TDNNs."""
+"""nnet3-chain-train and nnet3-chain-train2 for affine–ReLU–affine TDNNs."""
 import argparse
 import contextlib
 import math
@@ -8,6 +8,7 @@ import sys
 from . import ChainTdnn
 from .chain_examples import iter_chain_batches, read_chain_batch
 from .chain_training import load_denominator
+from .training_device import add_device_arguments, configure_device, device_request
 from .cli import _input, _records, _specifier
 
 
@@ -64,7 +65,7 @@ def _run(train2, argv):
     prog = "nnet3-chain-train2" if train2 else "nnet3-chain-train"
     parser = argparse.ArgumentParser(prog=prog, description=__doc__, allow_abbrev=False)
     parser.add_argument("--binary", choices=("true", "false"), default="true")
-    parser.add_argument("--use-gpu", choices=("no", "optional", "yes", "wait"), default="no")
+    add_device_arguments(parser)
     parser.add_argument("--srand", type=int, default=0)
     parser.add_argument("--print-interval", type=int, default=100)
     parser.add_argument("--max-param-change", type=float, default=2.0)
@@ -79,14 +80,14 @@ def _run(train2, argv):
     parser.add_argument("examples", help="Kaldi ark or scp rspecifier")
     parser.add_argument("model_out", type=Path)
     args = parser.parse_args(argv)
-    if args.use_gpu not in ("no", "optional"):
-        parser.error("the affine–ReLU–affine trainer requires --use-gpu=no or optional")
+    request = device_request(parser, args)
     if any((args.xent_regularize, args.momentum, args.backstitch_training_scale)):
         parser.error("this trainer supports zero xent regularization, momentum and backstitch scale")
     if (not 0 <= args.leaky_hmm_coefficient < 1 or args.print_interval < 1 or args.srand < 0
             or any(not math.isfinite(x) or x < 0 for x in (args.max_param_change, args.out_of_range_regularize, args.l2_regularize))):
         parser.error("invalid numeric chain training option")
     net = ChainTdnn.load(args.model_in)
+    configure_device(net, request)
     den = None
     trials = _regularizer_trials(args.srand)
     total = weight = phase_total = phase_weight = 0.0

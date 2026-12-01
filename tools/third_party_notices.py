@@ -27,6 +27,8 @@ def source_notices(package):
         "pyo3": ["src/buffer.rs"],
         "memoffset": ["src/lib.rs", "src/offset_of.rs", "src/raw_field.rs", "src/span_of.rs"],
         "minimal-lexical": ["src/libm.rs"],
+        "khronos_api": ["api_webgl/specs/latest/1.0/webgl.idl",
+                        "api_webgl/specs/latest/2.0/webgl2.idl"],
     }
     for name in paths.get(package["name"], ()):
         source = (root / name).read_text()
@@ -66,10 +68,18 @@ def generated():
         files = sorted(p for p in root.rglob("*") if p.is_file() and LEGAL_NAME.match(p.name))
         notices = [(p.relative_to(root).as_posix(), p.read_text().strip()) for p in files]
         notices.extend(source_notices(pkg))
-        if pkg["name"] in {"r-efi", "rustfst"}:
-            # Their published crate archives do not include the Apache text.
-            # Both explicitly offer Apache-2.0 in the manifest and README.
+        if (pkg["name"] in {"r-efi", "rustfst"}
+                or not files and pkg["license"] in {"Apache-2.0", "MIT OR Apache-2.0"}):
+            # Some crates publish the license expression without the Apache text.
             notices.append(("Apache-2.0 option", (rustdoc / "licenses/Apache-2.0.txt").read_text().strip()))
+        if not files and pkg["name"] in {"block", "malloc_buf"}:
+            # These MIT crates list the same author as objc but omit the text.
+            text = (rustdoc / "licenses/MIT.txt").read_text().strip()
+            notices.append(("MIT (manifest authors)", text.replace(
+                "<year> <copyright holders>", ", ".join(pkg["authors"]))))
+        if not files and pkg["license"] == "CC0-1.0":
+            # https://creativecommons.org/publicdomain/zero/1.0/legalcode.txt
+            notices.append(("CC0-1.0", (ROOT / "tools/license_texts/CC0-1.0.txt").read_text().strip()))
         if not notices:
             raise ValueError(f"No license text for {pkg['name']} {pkg['version']}")
         for name, content in dict.fromkeys(notices):

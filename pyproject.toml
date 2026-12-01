@@ -17,6 +17,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
+torch = ["numpy", "torch>=2"]
 mfa = ["montreal-forced-aligner==3.4.4", "pgvector", "zstandard>=0.22"]
 
 [project.scripts]

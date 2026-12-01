@@ -15,10 +15,16 @@ impl Gradient {
         }
     }
 
-    fn accumulate(&mut self, input: &DMatrix<f64>, derivative: &DMatrix<f64>, learning_rate: f64) {
-        self.weights
-            .gemm(learning_rate, derivative, &input.transpose(), 1.0);
+    fn accumulate(
+        &mut self,
+        input: &DMatrix<f64>,
+        derivative: &DMatrix<f64>,
+        learning_rate: f64,
+        gpu: Option<&GpuBackend>,
+    ) -> Result<(), String> {
+        add_weight_gradient(&mut self.weights, input, derivative, learning_rate, gpu)?;
         self.bias += derivative.column_sum() * learning_rate;
+        Ok(())
     }
 
     fn norm_squared(&self) -> f64 {
@@ -109,14 +115,10 @@ impl ChainTdnn {
             }
             offset += a.scores.len();
             let dy = DMatrix::from_column_slice(pdfs, n, slice);
-            let mut dh = self.output.weights.transpose() * &dy;
-            for (d, h) in dh.iter_mut().zip(a.hidden.iter()) {
-                if *h == 0.0 {
-                    *d = 0.0;
-                }
-            }
-            hidden_gradient.accumulate(&a.spliced, &dh, self.hidden.learning_rate);
-            output_gradient.accumulate(&a.hidden, &dy, self.output.learning_rate);
+            let dh = self.hidden_derivative(&dy, &a.hidden)?;
+            let gpu = self.gpu.as_ref();
+            hidden_gradient.accumulate(&a.spliced, &dh, self.hidden.learning_rate, gpu)?;
+            output_gradient.accumulate(&a.hidden, &dy, self.output.learning_rate, gpu)?;
         }
         let norm = (hidden_gradient.norm_squared() + output_gradient.norm_squared()).sqrt();
         if !norm.is_finite() || !objective.is_finite() {

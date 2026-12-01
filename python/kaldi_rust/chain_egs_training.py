@@ -9,6 +9,7 @@ from pathlib import Path
 from . import ChainTdnn
 from .chain_examples import iter_chain_examples
 from .chain_training import load_denominator, publish
+from .training_device import add_device_arguments, configure_device, device_request
 
 
 def train(args, work):
@@ -24,6 +25,7 @@ def train(args, work):
            ChainTdnn(len(first.features[0]), args.hidden_dim, first.num_pdfs, [-1, 0, 1], args.seed))
     if net.num_pdfs != first.num_pdfs or net.input_dim != len(first.features[0]):
         raise ValueError("model and example dimensions differ")
+    device = configure_device(net, getattr(args, "device_request", None))
     net.save(work / "initial.raw")
 
     def pass_over_archive(network, update):
@@ -56,7 +58,7 @@ def train(args, work):
         print(f"Epoch {epoch}  {frames} supervised frames  online LF-MMI/frame {mean:.7f}", flush=True)
     net.save(work / "final.raw")
     final, *_ = pass_over_archive(ChainTdnn.load(work / "final.raw"), False)
-    report = {"backend": "Rust CPU LF-MMI TDNN", "supervision": "Kaldi NnetChainExample",
+    report = {**device, "supervision": "Kaldi NnetChainExample",
               "examples": count, "frames_per_epoch": frames, "numerator_arcs": arcs,
               "epochs": args.epochs, "processed_training_frames": frames * args.epochs,
               "leaky_hmm_coefficient": args.leaky_hmm_coefficient, "learning_rate": args.learning_rate,
@@ -71,6 +73,7 @@ def train(args, work):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
+    add_device_arguments(p)
     p.add_argument("output", type=Path, help="new experiment directory")
     p.add_argument("examples", type=Path, nargs="+", help="unmerged binary chain ark files")
     p.add_argument("--den-fst", required=True, type=Path)
@@ -82,6 +85,7 @@ def main(argv=None):
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--limit", type=int, help="first N examples across all archives")
     args = p.parse_args(argv)
+    args.device_request = device_request(p, args)
     if min(args.epochs, args.hidden_dim) < 1 or (args.limit is not None and args.limit <= 0):
         p.error("epochs, hidden dimension and limit must be positive")
     if not math.isfinite(args.learning_rate) or args.learning_rate <= 0 or args.seed < 0:

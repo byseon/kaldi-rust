@@ -1,6 +1,19 @@
-# CPU chain TDNN
+# Chain TDNN training
 
 This directory trains a time-delay neural network with lattice-free maximum mutual information (LF-MMI). The basic recipe uses a three-frame splice, a 64-unit affine/ReLU hidden layer and a linear output per acoustic pdf. Rust implements network evaluation, weighted forward–backward on the graphs, gradient updates, initialization and raw-model persistence. Python reads the archives and schedules utterances. One SGD step uses the mean objective of one utterance.
+
+## Selecting a device
+
+CPU is the default. The source build supports GPU matrix multiplication in the basic spliced affine/ReLU/affine network. The aligned-data trainer, unmerged-example trainer, and Kaldi-style minibatch trainers use the same device options. Explicitly selecting a backend requires an available hardware GPU. With `--use-gpu=optional`, the training log reports when the trainer falls back to CPU. [Installation and hardware choices](../../../README.md#train-a-chain-tdnn-on-cpu-or-gpu)
+
+```sh
+kaldi-rust-train-chain /path/to/s5 exp/wgpu --gpu-backend wgpu --limit 8 --epochs 2
+kaldi-rust-train-chain /path/to/s5 exp/torch --gpu-backend torch --limit 8 --epochs 2
+```
+
+Native wgpu selects a hardware Metal or Vulkan adapter. PyTorch selects CUDA when available, then MPS. Choose explicitly with `--torch-device cuda` or `--torch-device mps`. Both backends use float32 matrix products for network forward propagation and gradients. Graph forward–backward, frame weights, clipping, and application of parameter updates run on CPU. Models use the same Kaldi raw format on all devices.
+
+On an Apple M4 Pro, the two commands above each processed 8,675 frames per epoch from the same eight recordings. Both finished at −0.92805229 LF-MMI per frame after reloading the raw model, within 1e-9 of the CPU run. Both also trained from unmerged examples and with the two Kaldi-style minibatch commands. MFA loaded each GPU-trained model with its matching monophone archive and produced the same five word intervals and 14 phone intervals on the walkthrough recording. Hardware verification covered native Metal and PyTorch MPS. CUDA and Vulkan need separate hardware checks.
 
 ## From GMM alignments
 

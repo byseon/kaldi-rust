@@ -476,6 +476,7 @@ impl ChainTdnn {
             relu_stats,
             hidden,
             output,
+            gpu: None,
         })
     }
 }
@@ -705,6 +706,7 @@ impl ChainTdnn {
                 relu_stats,
                 hidden,
                 output,
+                gpu: None,
             },
             input.0,
         ))

@@ -1,4 +1,4 @@
-//! CPU training of a single spliced affine-ReLU hidden layer and affine pdf scores.
+//! Training of a single spliced affine-ReLU hidden layer and affine pdf scores.
 use crate::chain_objective::{lf_mmi, ChainGraph};
 use crate::kaldi_random::Random;
 use nalgebra::{DMatrix, DVector};
@@ -8,6 +8,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use training_device::{add_weight_gradient, GpuBackend};
 
 /// Frame-synchronous, pdf-labelled weighted graph. Weights are natural logarithms.
 /// Arc tuples are (source, destination, zero-based pdf, log weight).
@@ -113,12 +114,15 @@ impl Affine {
     }
 
     // Each column is one frame, so as_slice() is already in frame-major order.
-    fn forward(&self, x: &DMatrix<f64>) -> DMatrix<f64> {
-        let mut y = &self.weights * x;
+    fn forward(&self, x: &DMatrix<f64>, gpu: Option<&GpuBackend>) -> Result<DMatrix<f64>, String> {
+        let mut y = match gpu {
+            Some(gpu) => gpu.product(&self.weights, false, x, false)?,
+            None => &self.weights * x,
+        };
         for mut column in y.column_iter_mut() {
             column += &self.bias;
         }
-        y
+        Ok(y)
     }
 
     fn updated(
@@ -126,9 +130,10 @@ impl Affine {
         input: &DMatrix<f64>,
         derivative: &DMatrix<f64>,
         step: f64,
+        gpu: Option<&GpuBackend>,
     ) -> Result<Self, String> {
         let mut weights = self.weights.clone();
-        weights.gemm(step, derivative, &input.transpose(), 1.0);
+        add_weight_gradient(&mut weights, input, derivative, step, gpu)?;
         let bias = &self.bias + derivative.column_sum() * step;
         if !weights.iter().chain(bias.iter()).all(|x| x.is_finite()) {
             return Err("non-finite TDNN parameter update".into());
@@ -162,6 +167,7 @@ pub(crate) struct ChainTdnn {
     output_name: String,
     layout: raw::Layout,
     relu_stats: raw::ReluStats,
+    gpu: Option<GpuBackend>,
 }
 
 struct Activations {
@@ -223,6 +229,7 @@ impl ChainTdnn {
             output_name: "output".to_string(),
             layout: raw::Layout::default(),
             relu_stats: raw::ReluStats::default(),
+            gpu: None,
         })
     }
 
@@ -285,12 +292,12 @@ impl ChainTdnn {
                 block.copy_from_slice(&features[source]);
             }
         }
-        let mut hidden = self.hidden.forward(&spliced);
+        let mut hidden = self.hidden.forward(&spliced, self.gpu.as_ref())?;
         if !hidden.iter().all(|x| x.is_finite()) {
             return Err("non-finite TDNN hidden activation".into());
         }
         hidden.apply(|x| *x = x.max(0.0));
-        let scores = self.output.forward(&hidden);
+        let scores = self.output.forward(&hidden, self.gpu.as_ref())?;
         if !scores.iter().all(|x| x.is_finite()) {
             return Err("non-finite TDNN output".into());
         }
@@ -323,6 +330,23 @@ impl ChainTdnn {
             return Err("non-finite weighted objective".into());
         }
         Ok((forward, weighted_mean, gradient))
+    }
+
+    fn hidden_derivative(
+        &self,
+        output_derivative: &DMatrix<f64>,
+        hidden: &DMatrix<f64>,
+    ) -> Result<DMatrix<f64>, String> {
+        let mut derivative = match &self.gpu {
+            Some(gpu) => gpu.product(&self.output.weights, true, output_derivative, false)?,
+            None => self.output.weights.transpose() * output_derivative,
+        };
+        for (d, h) in derivative.iter_mut().zip(hidden.iter()) {
+            if *h == 0.0 {
+                *d = 0.0;
+            }
+        }
+        Ok(derivative)
     }
 
     fn update(
@@ -358,19 +382,15 @@ impl ChainTdnn {
                 column *= weight;
             }
         }
-        let mut hidden_derivative = self.output.weights.transpose() * &output_derivative;
-        for (d, h) in hidden_derivative.iter_mut().zip(activations.hidden.iter()) {
-            if *h == 0.0 {
-                *d = 0.0;
-            }
-        }
+        let hidden_derivative = self.hidden_derivative(&output_derivative, &activations.hidden)?;
         let step = learning_rate / frames as f64 * supervision.weight;
+        let gpu = self.gpu.as_ref();
         let hidden = self
             .hidden
-            .updated(&activations.spliced, &hidden_derivative, step)?;
+            .updated(&activations.spliced, &hidden_derivative, step, gpu)?;
         let output = self
             .output
-            .updated(&activations.hidden, &output_derivative, step)?;
+            .updated(&activations.hidden, &output_derivative, step, gpu)?;
         self.hidden = hidden;
         self.output = output;
         Ok(mean_objective)
@@ -395,6 +415,33 @@ impl ChainTdnn {
     #[getter]
     fn hidden_dim(&self) -> usize {
         self.hidden.bias.len()
+    }
+
+    fn _use_cpu(&mut self) {
+        self.gpu = None;
+    }
+
+    fn _use_wgpu(&mut self, py: Python<'_>) -> PyResult<String> {
+        let device = py.detach(wgpu_backend::WgpuBackend::new).map_err(|error| {
+            if error.starts_with("No hardware Metal or Vulkan adapter") {
+                pyo3::exceptions::PyLookupError::new_err(error)
+            } else {
+                pyo3::exceptions::PyRuntimeError::new_err(error)
+            }
+        })?;
+        let name = device.name();
+        self.gpu = Some(GpuBackend::Wgpu(Box::new(device)));
+        Ok(name)
+    }
+
+    fn _use_torch(&mut self, callable: Bound<'_, PyAny>) -> PyResult<()> {
+        if !callable.is_callable() {
+            return Err(pyo3::exceptions::PyTypeError::new_err(
+                "expected a callable for PyTorch matrix products",
+            ));
+        }
+        self.gpu = Some(GpuBackend::Torch(callable.unbind()));
+        Ok(())
     }
 
     #[getter]
@@ -745,6 +792,8 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
 mod am;
 mod minibatch;
 mod raw;
+mod training_device;
+mod wgpu_backend;
 
 #[cfg(test)]
 mod tests {
