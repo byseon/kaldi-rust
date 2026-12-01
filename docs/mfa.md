@@ -131,7 +131,15 @@ The three Korean out-of-dictionary forms were `감사합니다`, `서사` and `�
 
 By default the G2P ID follows the selected acoustic archive basename (for Mandarin, `mandarin_china_mfa`). If your language has several regional G2Ps or your archive has a custom name, pass the desired compatible model with `--g2p TAG=/path/to/model.zip`. A missing model, an unsupported grapheme or a word with no prediction is reported with its tag and spelling. A dictionary-complete batch needs only the acoustic models and dictionaries.
 
-The official Korean G2P predicts `sʰ ʌː sʰ ɐ` for `서사`. The label is a pronunciation hypothesis. In HiKE row 44 the final `ɐ` of `서사` was aligned to 2.48–2.49 s, followed by `AE1` of *and* at 2.49–2.79 s. Inspect that vowel boundary in Praat when using these timings. [HiKE dataset](https://huggingface.co/datasets/thetaone-ai/HiKE) · [Korean MFA G2P](https://mfa-models.readthedocs.io/en/latest/g2p/Korean/Korean%20MFA%20G2P%20model%20v3_0_0.html)
+### HiKE pronunciation and boundary comparison
+
+For HiKE test rows 20, 30, 44 and 81, `[ko]` selected the `korean_mfa` acoustic model and `[en]` selected `english_us_arpa`. The tagged CLI used the same acoustic scale (0.1) for both models and an English per-frame offset of zero. The four recordings yielded 36 word intervals and 155 phone intervals. Repeating all four rows in one batch generated the same three missing Korean pronunciations once each. [HiKE dataset revision](https://huggingface.co/datasets/thetaone-ai/HiKE/tree/255609b24005e1fcce3f8b3a452260aaf2872cc9) · [Korean MFA G2P](https://mfa-models.readthedocs.io/en/latest/g2p/Korean/Korean%20MFA%20G2P%20model%20v3_0_0.html)
+
+A separate experiment used g2pK2 0.0.3 for those three words and mapped its Hangul/jamo output to the MFA phone inventory. The mapping used `h` for ㅎ, `n` in 니, and short `ʌ` in 서. For 녀 in 안녕 it followed the MFA dictionary's `ɲ ʌ`. Both runs used the same acoustic features. All word boundaries matched. In 감사합니다, the boundary between ㅁ and ㄴ moved from 2.38 to 2.37 s. This was the only phone boundary that moved. To try a mapped pronunciation with the CLI, supply per-word JSON or a compatible pronunciation dictionary. The `--g2p` option takes an MFA G2P model archive.
+
+In row 44, open the WAV and TextGrid together in Praat and zoom to **2.48–2.79 s**. The final `ɐ` of 서사 received 10 ms and the initial `AE1` of *and* received 300 ms. Both the official `sʰ ʌː sʰ ɐ` and the mapped `sʰ ʌ sʰ ɐ` gave a boundary at 2.49 s.
+
+With both outer edges fixed, a sweep tested all 30 feasible splits at 10 ms intervals and optimized the HMM state paths for each split. The 2.52 s split ranked second. Relative to 2.49 s, it gained 1.95 in transition log score and lost 3.44 in scaled acoustic log score, for a net loss of 1.49. Lowering the Korean acoustic scale to 0.09 in this diagnostic moved the optimum to 2.65 s. These candidate times illustrate sensitivity to model weighting on one recording. A human reference boundary would be needed to estimate timing error.
 
 ## Korean–English alignment with two pretrained GMMs
 
