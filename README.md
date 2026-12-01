@@ -2,6 +2,7 @@
 
 [![PyPI release](https://img.shields.io/pypi/v/kaldi-rust?include_prereleases)](https://pypi.org/project/kaldi-rust/)
 [![Linux wheel CI](https://github.com/byseon/kaldi-rust/actions/workflows/build-linux-wheel.yml/badge.svg?branch=main)](https://github.com/byseon/kaldi-rust/actions/workflows/build-linux-wheel.yml)
+[![PyPI publish workflow](https://github.com/byseon/kaldi-rust/actions/workflows/publish-pypi.yml/badge.svg?branch=main)](https://github.com/byseon/kaldi-rust/actions/workflows/publish-pypi.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/byseon/kaldi-rust/blob/main/LICENSE)
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb)
 
