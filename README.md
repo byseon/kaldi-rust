@@ -167,6 +167,8 @@ kaldi-rust-train-chain /path/to/s5 exp/chain-cuda \
 
 The command requires a CUDA device and prints its name. A successful run writes `exp/chain-cuda/final.raw` and records the device in `exp/chain-cuda/result.json`. If the device check fails, confirm the driver can see the GPU and select a compatible CUDA build of PyTorch. [PyTorch installation selector](https://pytorch.org/get-started/locally/)
 
+**Verified on Google Colab.** The command above ran with the prebuilt Linux wheel on an NVIDIA Tesla T4 using PyTorch `2.14.1+cu130`, CUDA 13.0 and driver `580.82.07`. The trainer reported `cuda:0 (Tesla T4)` and processed 17,350 frames across two epochs on eight mini LibriSpeech utterances. The training command took 6.92 seconds. After reloading `final.raw`, the LF-MMI objective per frame was −0.924909, up from −1.239693 before training.
+
 ### Training commands
 
 Given a prepared mini LibriSpeech `s5` directory, choose one of these commands. Each writes its trained Kaldi model to `final.raw` in the experiment directory.
@@ -178,7 +180,7 @@ Given a prepared mini LibriSpeech `s5` directory, choose one of these commands. 
 | NVIDIA GPU with PyTorch CUDA | `kaldi-rust-train-chain /path/to/s5 exp/chain-cuda --gpu-backend torch --torch-device cuda` |
 | Apple GPU with PyTorch MPS | `kaldi-rust-train-chain /path/to/s5 exp/chain-mps --gpu-backend torch --torch-device mps` |
 
-The basic TDNN trainer sends forward and backward matrix multiplications to the selected GPU. The LF-MMI graph calculation runs on CPU. Check the training log or the `device` field in `result.json` to see which device ran. An explicit backend requires a usable GPU. Add `--use-gpu=optional` to allow a CPU fallback when the device is unavailable. Native Metal and PyTorch MPS were exercised on an Apple M4 Pro. The Linux wheel was tested with CUDA-enabled PyTorch on a CPU runner. NVIDIA hardware training remains unverified. [GPU training results](egs/mini_librispeech/chain/README.md#selecting-a-device)
+The basic TDNN trainer sends forward and backward matrix multiplications to the selected GPU. The LF-MMI graph calculation runs on CPU. Check the training log or the `device` field in `result.json` to see which device ran. An explicit backend requires a usable GPU. Add `--use-gpu=optional` to allow a CPU fallback when the device is unavailable. Native Metal and PyTorch MPS were exercised on an Apple M4 Pro. [GPU training results](egs/mini_librispeech/chain/README.md#selecting-a-device)
 
 The shell recipe accepts the same training options. For an existing mini LibriSpeech `s5` experiment with features and monophone alignments, run it from the checkout.
 
