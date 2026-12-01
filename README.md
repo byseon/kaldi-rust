@@ -4,12 +4,13 @@
 [![Linux wheel CI](https://github.com/byseon/kaldi-rust/actions/workflows/build-linux-wheel.yml/badge.svg?branch=main)](https://github.com/byseon/kaldi-rust/actions/workflows/build-linux-wheel.yml)
 [![PyPI publish workflow](https://github.com/byseon/kaldi-rust/actions/workflows/publish-pypi.yml/badge.svg?branch=main)](https://github.com/byseon/kaldi-rust/actions/workflows/publish-pypi.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/byseon/kaldi-rust/blob/main/LICENSE)
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb)
 
 Use kaldi-rust from Python or the command line to align speech with a transcript, train Kaldi acoustic models, and decode recordings.
 
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg) **Try the word alignment tutorial**](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb)
+[![Praat waveform for “Where is my brother now?” with word and phone boundaries.](docs/images/praat.png)](docs/images/praat.png)
 
-Listen to “Where is my brother now?”, see the word boundaries on the waveform, and download the word and phone timings as a Praat TextGrid.
+The yellow box marks *brother* (1.12–1.42 s). Listen to the full recording, then [play just the word *brother* in Colab](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb).
 
 <a name="한국어-사용-안내"></a>
 
