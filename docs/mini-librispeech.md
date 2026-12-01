@@ -113,9 +113,9 @@ ali-to-phones --ctm-output=true exp/tri3b_ali_train_clean_5/final.mdl \
 Use the source tree at `e02e35f0254bb033fab73d1df99fc34123e31d56`. The runner checks the upstream `run.sh` SHA-256 before it prepares a new work directory. Set `UPSTREAM` to that source tree, `CORPUS` to the writable OpenSLR download cache and `NATIVE_BIN` to a reference binary directory for C++ comparisons. The cache is shared across runs. The full LM and intermediate graphs require several GiB.
 
 ```sh
-uv build --wheel
+uv build --wheel --out-dir target/recipe-wheels
 uv venv
-uv pip install dist/kaldi_rust-0.1.0a5-*.whl
+uv pip install target/recipe-wheels/kaldi_rust-0.1.0a5-*.whl
 .venv/bin/python tools/run_mini_librispeech.py --backend rust \
   --kaldi-root "$UPSTREAM" --bin-dir .venv/bin --data "$CORPUS" \
   --work-dir target/mini-rust --stop-stage 8 --max-jobs 2

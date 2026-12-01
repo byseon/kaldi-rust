@@ -4,7 +4,7 @@ This directory trains a time-delay neural network with lattice-free maximum mutu
 
 ## Selecting a device
 
-CPU is the default. The source build supports GPU matrix multiplication in the basic spliced affine/ReLU/affine network. The aligned-data trainer, unmerged-example trainer, and Kaldi-style minibatch trainers use the same device options. Explicitly selecting a backend requires an available hardware GPU. With `--use-gpu=optional`, the training log reports when the trainer falls back to CPU. [Installation and hardware choices](../../../README.md#train-a-chain-tdnn-on-cpu-or-gpu)
+CPU is the default. The prebuilt Apple Silicon wheel supports GPU matrix multiplication in the basic spliced affine/ReLU/affine network. The aligned-data trainer, unmerged-example trainer, and Kaldi-style minibatch trainers use the same device options. Explicitly selecting a backend requires an available hardware GPU. With `--use-gpu=optional`, the training log reports when the trainer falls back to CPU. [Installation and hardware choices](../../../README.md#train-a-chain-tdnn-on-cpu-or-gpu)
 
 ```sh
 kaldi-rust-train-chain /path/to/s5 exp/wgpu --gpu-backend wgpu --limit 8 --epochs 2

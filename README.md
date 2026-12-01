@@ -30,7 +30,7 @@ git clone https://github.com/byseon/kaldi-rust.git
 cd kaldi-rust
 uv venv --python 3.12 .venv
 source .venv/bin/activate
-uv pip install './dist/kaldi_rust-0.1.0a5-cp310-abi3-macosx_11_0_arm64.whl[mfa]'
+uv pip install './dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl[mfa]'
 kaldi-rust-mfa-runtime -- mfa version
 ```
 
@@ -111,14 +111,14 @@ From a checkout on Apple Silicon macOS, install the prebuilt wheel in a fresh Py
 
 ```sh
 uv venv --python 3.12
-uv pip install ./dist/kaldi_rust-0.1.0a5-cp310-abi3-macosx_11_0_arm64.whl
+uv pip install ./dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl
 uv run --no-sync compute-mfcc-feats --help
 ```
 
 For command-line use only, a matching prebuilt wheel can also be installed into uv's isolated tool environment. The following command uses Apple Silicon macOS.
 
 ```sh
-uv tool install --python 3.12 ./dist/kaldi_rust-0.1.0a5-cp310-abi3-macosx_11_0_arm64.whl
+uv tool install --python 3.12 ./dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl
 kaldi-rust-train-chain --help
 ```
 
@@ -126,7 +126,22 @@ To rebuild from source, install a Rust toolchain and run `uv build --wheel`. The
 
 ## Train a chain TDNN on CPU or GPU
 
-The checked-in `0.1.0a5` wheel trains on CPU. **For GPU training, install the current source** in your active environment from the repository root with a Rust toolchain installed. For native wgpu, run `uv pip install .`. For PyTorch, run `uv pip install '.[torch]'`. NVIDIA users should install a CUDA-enabled PyTorch build compatible with their driver. [PyTorch installation selector](https://pytorch.org/get-started/locally/)
+On **Apple Silicon macOS**, the [GPU-enabled wheel](dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl) includes native Metal training through wgpu. From the repository root, install it in a Python environment and check that the trainer lists `--gpu-backend`.
+
+```sh
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install ./dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl
+kaldi-rust-train-chain --help
+```
+
+To train with PyTorch MPS in the same environment, install the wheel's optional `torch` extra.
+
+```sh
+uv pip install './dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl[torch]'
+```
+
+Build **1** in the filename identifies the GPU-enabled wheel. If you already have the earlier `0.1.0a5` wheel installed, add `--reinstall-package kaldi-rust` to the install command. Linux and Windows users need a build for their platform. PyTorch CUDA also requires a CUDA-enabled PyTorch installation. [PyTorch installation selector](https://pytorch.org/get-started/locally/)
 
 Given a prepared mini LibriSpeech `s5` directory, choose one of these commands. Each writes its trained Kaldi model to `final.raw` in the experiment directory.
 

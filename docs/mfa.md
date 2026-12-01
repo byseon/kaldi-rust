@@ -9,7 +9,7 @@ On native Apple Silicon macOS, the `mfa` extra and runtime launcher work with a 
 ```sh
 uv venv --python 3.12 .venv
 source .venv/bin/activate
-uv pip install '/path/to/kaldi_rust-0.1.0a5-cp310-abi3-macosx_11_0_arm64.whl[mfa]'
+uv pip install '/path/to/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl[mfa]'
 kaldi-rust-mfa-runtime -- mfa version
 kaldi-rust-mfa-align --help
 ```
@@ -17,7 +17,7 @@ kaldi-rust-mfa-align --help
 For a temporary uv tool environment, use the same wheel with `uvx`.
 
 ```sh
-uvx --python 3.12 --from '/path/to/kaldi_rust-0.1.0a5-cp310-abi3-macosx_11_0_arm64.whl[mfa]' \
+uvx --python 3.12 --from '/path/to/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl[mfa]' \
   kaldi-rust-mfa-corpus-align corpus english.dict mini-mono.zip grids
 ```
 
