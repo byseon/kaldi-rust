@@ -1,8 +1,19 @@
 # kaldi-rust
 
-[Try word alignment in Colab](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb) · [한국어 사용 안내](#한국어-사용-안내)
+[![PyPI release](https://img.shields.io/pypi/v/kaldi-rust?include_prereleases)](https://pypi.org/project/kaldi-rust/)
+[![Linux wheel CI](https://github.com/byseon/kaldi-rust/actions/workflows/build-linux-wheel.yml/badge.svg?branch=main)](https://github.com/byseon/kaldi-rust/actions/workflows/build-linux-wheel.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/byseon/kaldi-rust/blob/main/LICENSE)
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb)
 
-kaldi-rust packages Rust implementations of Kaldi speech tools as a Python wheel. It supports transcript alignment with Montreal Forced Aligner (MFA), GMM acoustic model training, six-layer chain TDNN training on CPU, basic chain TDNN training on GPU (wgpu or PyTorch), and speech recognition with a word-search graph.
+Align speech to a transcript, train Kaldi acoustic models, and decode speech from Python or the command line. The Colab example plays a recording and shows the word and phone boundaries. [한국어 사용 안내](#한국어-사용-안내)
+
+| What you want to do | Prebuilt environment | Installation in an active virtual environment |
+| --- | --- | --- |
+| Run the Kaldi tools, train GMMs or train a six-layer chain TDNN on CPU | Standard CPython 3.10+, Apple Silicon macOS 11+ or x86_64 Linux with glibc 2.28+ | `uv pip install kaldi-rust` |
+| Train the basic chain TDNN on GPU | Apple Silicon with Metal (wgpu), or Linux with an NVIDIA driver (PyTorch CUDA) | Metal: `uv pip install kaldi-rust` · CUDA: `uv pip install --torch-backend=auto 'kaldi-rust[torch]'` |
+| Align a corpus with bundled MFA 3.4.4 and export Praat TextGrids | CPython 3.12 on Apple Silicon macOS 26+ | `uv pip install 'kaldi-rust[mfa]'` |
+
+Each Linux CI run reports line coverage for the Python package in its job summary. Rust and GPU execution have separate tests. [Linux test results and Python coverage](https://github.com/byseon/kaldi-rust/actions/workflows/build-linux-wheel.yml?query=branch%3Amain)
 
 ## Contents
 

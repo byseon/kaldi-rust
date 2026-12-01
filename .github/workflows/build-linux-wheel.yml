@@ -3,9 +3,7 @@ name: Build and verify the Linux core wheel
 on:
   workflow_dispatch:
   push:
-    branches: ['codex/release-*']
-    paths-ignore:
-      - 'dist/**'
+    branches: [main, 'codex/release-*']
 
 permissions:
   contents: read
@@ -18,13 +16,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1
-        with:
-          target: x86_64
-          manylinux: '2_28'
-          rust-toolchain: '1.93.1'
-          maturin-version: '1.16.0'
-          args: --release --locked --out wheelhouse -i python3.12
+      - name: Build the stable-ABI wheel in manylinux
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/io" -w /io \
+            quay.io/pypa/manylinux_2_28_x86_64@sha256:138aa47510791068def4919c447e639cbcf5b40ccd70950015782bfda3f0503f \
+            bash -euc '
+              curl --fail --show-error --silent --retry 3 https://sh.rustup.rs -o /tmp/rustup.sh
+              sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.93.1
+              source "$HOME/.cargo/env"
+              export PATH="/opt/python/cp312-cp312/bin:$PATH"
+              python -m pip install --only-binary=:all: maturin==1.16.0
+              maturin build --manylinux 2_28 --release --locked --out wheelhouse -i python
+            '
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
@@ -41,10 +44,10 @@ jobs:
           uv pip install --only-binary :all: "$wheel"
           nnet3-chain-train2 --help
           nnet3-latgen-faster-parallel --help
-          python -m unittest discover -s tests -p test_nnet_decode_cli.py -v
-          python -m unittest discover -s tests -p test_chain_recipe.py -v
-          python -m unittest discover -s tests -p test_training_device.py -v
-          python -m unittest discover -s tests -p test_codeswitch.py -v
+          uv pip install coverage
+          python -m coverage run --source=kaldi_rust -m unittest discover -s tests
+          echo '### Python line coverage (Linux core wheel)' >> "$GITHUB_STEP_SUMMARY"
+          python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
           sha256sum "$wheel"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
