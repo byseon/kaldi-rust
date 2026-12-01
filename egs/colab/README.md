@@ -1,3 +1,3 @@
-# Colab CUDA example
+# Interactive word alignment
 
-The notebook installs the Linux core wheel with PyTorch, extracts features from eight spoken-digit recordings, trains a basic chain TDNN and reloads its final checkpoint. Select a GPU runtime to use CUDA. [Open in Colab](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/chain_tdnn_cuda.ipynb) · [Local Linux instructions](../../README.md#linux-with-nvidia-cuda)
+The CPU notebook aligns the recording “Where is my brother now?” with its transcript, plots the word intervals on the waveform and lets you listen to each word separately. It also exports a Praat TextGrid with word and phone tiers. [Open in Colab](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb) · [Recording attribution](audio/README.md)
