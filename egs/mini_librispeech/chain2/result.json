@@ -141,5 +141,10 @@
       "matched_word_paths": 1089,
       "utterances": 1089
     }
+  },
+  "linux_core": {
+    "file": "kaldi_rust-0.1.0a6-cp310-abi3-manylinux_2_28_x86_64.whl",
+    "sha256": "6895c189a0a87caf3a234f65d94616f2baf1f61d8d49a15aa4b869224a45f23a",
+    "build_and_test": "https://github.com/byseon/kaldi-rust/actions/runs/46584606596"
   }
 }
