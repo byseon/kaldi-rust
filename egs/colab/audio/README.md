@@ -1,0 +1,1 @@
+[1272-135031-0012.flac](1272-135031-0012.flac) is an unmodified recording from Mini LibriSpeech (speaker 1272, chapter 135031), a subset of LibriSpeech by Vassil Panayotov, Guoguo Chen, Daniel Povey and Sanjeev Khudanpur. Transcript: “where is my brother now”. [OpenSLR 31](https://www.openslr.org/31/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
