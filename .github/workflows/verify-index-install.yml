@@ -1,0 +1,34 @@
+name: Verify Linux install from public PyPI
+on:
+  push:
+    branches: [codex/verify-pypi-a6]
+permissions: {}
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install kaldi-rust by name and exercise the installed wheel
+        env:
+          UV_DEFAULT_INDEX: https://pypi.org/simple
+          UV_NO_CACHE: '1'
+          UV_NO_CONFIG: '1'
+        run: |
+          python -m pip install uv
+          uv venv --python 3.12
+          source .venv/bin/activate
+          uv pip install kaldi-rust
+          python - <<'PY'
+          import platform
+          from importlib.metadata import distribution
+          from kaldi_rust import ChainTdnn
+          dist = distribution("kaldi-rust")
+          assert dist.version == "0.1.0a6" and platform.machine() == "x86_64"
+          assert "cp310-abi3-manylinux_2_28_x86_64" in dist.read_text("WHEEL")
+          assert ChainTdnn(2, 4, 3, [0], 1).num_pdfs == 3
+          print(dist.version, dist.read_text("WHEEL"))
+          PY
+          kaldi-rust-train-chain --help
+          compute-mfcc-feats --help
