@@ -148,7 +148,7 @@ To override one language, append `--model en=/path/to/model.zip --dict en=/path/
 
 For missing words, install the matching MFA G2P model once (for example, `mfa model download g2p korean_mfa`). The aligner automatically generates the top pronunciation for each distinct missing word per tag and reuses it throughout the batch in memory. Known words keep their dictionary pronunciations and weights. Use `--g2p ko=/path/to/model.zip` for a compatible custom model. [Worked Korean G2P example](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#generate-missing-korean-pronunciations)
 
-The tagged aligner uses acoustic scale `0.1` for both languages and an English per-frame offset of `0.0`. If two vowels meet at a language switch, inspect the boundary in Praat. In the HiKE check, changing the pronunciation of *서사* left its boundary with *and* at 2.49 s. [HiKE pronunciation and boundary comparison](docs/mfa.md#hike-pronunciation-and-boundary-comparison)
+The tagged aligner uses acoustic scale `0.1` for both languages and an English per-frame offset of `0.0`. If two vowels meet at a language switch, inspect the boundary in Praat. In the HiKE check, changing the pronunciation of *서사* left its boundary with *and* at 2.49 s. [HiKE pronunciation and boundary comparison](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#hike-pronunciation-and-boundary-comparison)
 
 To set a pronunciation explicitly, save a per-word array as `words.json` and pass it in place of `transcript.txt`. The example uses Korean MFA symbols for the first word. The English word uses its dictionary entry.
 
@@ -179,6 +179,8 @@ The command reads the transcripts first, loads each distinct acoustic model once
 ## Train and decode mini LibriSpeech on CPU
 
 The chain2 recipe trains a six-layer TDNN on `train-clean-5` with 40-dimensional MFCCs, online speaker i-vectors, LF-MMI and auxiliary cross-entropy. It decodes `dev-clean-2` with a Rust-built word graph. Reference transcripts are used to check coverage and to score the decoder output. The recipe reports one-best WER and two language-model scoring grids.
+
+The Rust-trained model scored **17.56% WER** on the direct output, **17.55%** on the `tgsmall` grid and **12.59%** after `tglarge` rescoring across all 1,089 development recordings (20,138 reference words). [Results and settings](https://github.com/byseon/kaldi-rust/blob/main/docs/mini-librispeech.md#six-layer-cpu-training)
 
 From the kaldi-rust checkout with its wheel installed, run the following with the pinned Kaldi source scripts, a download directory and a new work directory. [Prerequisites and restart instructions](https://github.com/byseon/kaldi-rust/blob/main/egs/mini_librispeech/chain2/README.md)
 

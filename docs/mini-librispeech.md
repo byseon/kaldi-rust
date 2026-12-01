@@ -177,6 +177,16 @@ The trainer uses Kaldi's six-iteration schedule, online natural-gradient updates
 
 For recognition, the Rust decoder searches HCLG using audio features and i-vectors. The references enter the coverage check and WER calculation. The direct decoder transcript has one fixed operating point. Stage 24 scales the acoustic costs as in the pinned recipe, scores 33 combinations of LM weights and word insertion penalties per language model, and selects the lowest development WER for each. The `tglarge` pass replaces the original language-model costs in the lattices. [Score computation](../tools/score_chain2_dev.py)
 
+| Rust-trained model on dev-clean-2 | WER | Errors / words | Insertions | Deletions | Substitutions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct decoder output | 17.56% | 3,537 / 20,138 | 350 | 560 | 2,627 |
+| tgsmall scoring grid | 17.55% | 3,534 / 20,138 | 347 | 638 | 2,549 |
+| tglarge rescoring grid | 12.59% | 2,535 / 20,138 | 345 | 442 | 1,748 |
+
+Both grids selected LM weight 10 and word insertion penalty 0.0 on dev-clean-2. All 1,089 utterances produced hypotheses. The 21 CPU jobs processed 20,174,720 supervised output frames in 77 minutes 9 seconds from the first job start to the last finish. The four-thread Rust decoder took 143.94 seconds. The model SHA-256 was `d2627faab8b5153d3d2b09813d5ae8f7b58f3dfe604e768f51b4be82e2fcc0fd`. [Machine-readable run receipt](../egs/mini_librispeech/chain2/result.json)
+
+On the same final Rust model, HCLG, features and i-vectors, the independently source-built native decoder produced exactly the same word sequence for 1,087 of 1,089 utterances. Rust emitted COLOURED and HASSALL where native emitted COLORED and HASSELL. Direct WER was 3,537 errors in Rust and 3,536 in native. All alignment lengths matched, with five differing transition IDs out of 244,027. In a separate scoring comparison on the same Rust lattices, the source-built native scorer reproduced every winning word sequence for both tgsmall and tglarge.
+
 ## Rust chain TDNN training
 
 The [basic recipe](../egs/mini_librispeech/chain/README.md) runs on CPU using the installed Rust wheel. It estimates a phone bigram, builds the denominator FST, normalizes a forced pdf sequence against that graph and trains a three-frame affine/ReLU/affine network. The fitted network can be reloaded for inference or another update. On eight aligned recordings, both implementations built the same phone LM arcs and the same 330-state, 1,131-arc denominator, including all final weights. Four OpenFst header bytes differed in each file.

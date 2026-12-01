@@ -39,7 +39,7 @@ The defaults allow four concurrent preparation jobs and two independent i-vector
 
 ## Results
 
-The four-epoch natural-gradient CPU run decoded all 1,089 utterances in `dev-clean-2`. Direct one-best scoring gave **17.56% WER** on 20,138 reference words (350 insertions, 560 deletions, 2,627 substitutions). Stage 24 scores the lattices separately across language-model weights and word insertion penalties.
+The six-iteration Rust CPU run processed 20,174,720 supervised output frames in 21 jobs. All 1,089 dev-clean-2 recordings decoded. Direct WER was 17.56% (3,537 errors in 20,138 words). The tuned tgsmall WER was 17.55% (3,534 errors), and tglarge rescoring gave 12.59% (2,535 errors). Both scoring grids selected LM weight 10 and word insertion penalty 0.0 on the development set. [Run receipt](result.json) · [Scoring details](../../../docs/mini-librispeech.md#six-layer-cpu-training)
 
 From `chain2-work/egs/mini_librispeech/s5`, the extractor is `exp/nnet3/extractor/final.ie`. The training and development vectors are `exp/nnet3/ivectors_train_clean_5_sp_hires/ivector_online.scp` and `exp/nnet3/ivectors_dev_clean_2_hires/ivector_online.scp`. The word graph is `exp/chain2/tree_sp/graph_tgsmall/HCLG.fst`.
 
