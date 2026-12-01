@@ -112,6 +112,16 @@ impl State {
     pub(super) fn finish(&mut self, moments: Moments) -> Transform {
         let (rank, dim) = self.basis.shape();
         if rank == 0 || moments.trace == 0. {
+            // Zero-output initialization gives the hidden layers a zero first
+            // derivative matrix. Kaldi still advances its preconditioner here.
+            // T = (1 - eta) F, so the eigenspace is unchanged.
+            if rank != 0 && self.updating() {
+                let decay = (-(moments.samples as f64) / self.history).exp().max(0.1);
+                let floor = EPSILON.max(DELTA * decay * (self.residual + self.eigenvalues.max()));
+                self.residual = (decay * self.residual).max(floor);
+                self.eigenvalues.apply(|d| *d = (*d * decay).max(floor));
+            }
+            self.step += 1;
             return Transform {
                 w: DMatrix::zeros(0, dim),
                 scale: 1.,
@@ -225,6 +235,24 @@ impl Transform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zero_first_gradient_initializes_the_preconditioner() {
+        let mut state = State::new(5, 2, 4, 2000., 4.);
+        let initial_basis = state.basis.clone();
+        let mut zeros = Moments::new(&state);
+        zeros.add(&state, &DMatrix::zeros(5, 32));
+        state.finish(zeros);
+        assert_eq!(state.step, 1);
+        assert_eq!(state.basis, initial_basis);
+        assert_eq!(state.residual, EPSILON);
+        let x = DMatrix::from_fn(5, 32, |i, t| ((i + 1) * (t + 2)) as f32 * 0.01);
+        let mut moments = Moments::new(&state);
+        moments.add(&state, &x);
+        let transform = state.finish(moments);
+        let w = &initial_basis * (1. / (2. + 7. * 4. / 5.) as f32).sqrt();
+        assert!((transform.w - w).norm() < 1e-6);
+    }
 
     #[test]
     fn split_minibatch_preserves_natural_directions_and_energy() {

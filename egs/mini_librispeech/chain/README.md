@@ -41,7 +41,7 @@ To use a normalized multi-path numerator, supply binary unmerged single-sequence
 kaldi-rust-train-chain-egs exp/from-egs cegs.1.ark cegs.2.ark --den-fst den.fst --epochs 2
 ```
 
-This entry point supports one contiguous acoustic input named `input`, one chain output and sufficient context for every output center. It preserves the output stride and frame weights. It uses a single spliced affine/ReLU/affine architecture. The official mini LibriSpeech stage 9 additionally needs its own network components, i-vector input, preparation and minibatch training commands. See the [recipe catalog](../../../docs/recipes.md) for command coverage and [CPU checks](../../../docs/mini-librispeech.md) for measured results.
+This entry point supports one contiguous acoustic input named `input`, one chain output and sufficient context for every output center. It preserves the output stride and frame weights. It uses a single spliced affine/ReLU/affine architecture. The [six-layer chain2 recipe](../chain2/README.md) adds online i-vectors, a second output head, natural-gradient training and word decoding. See the [recipe catalog](../../../docs/recipes.md) for command coverage and [CPU checks](../../../docs/mini-librispeech.md) for measured results.
 
 
 ## Kaldi command entry points
@@ -52,4 +52,4 @@ The wheel implements `chain-est-phone-lm` (including n-gram backoff pruning), `c
 nnet3-chain-train2 --use-gpu=no --xent-regularize=0 before.raw ./den-dir ark:merged.ark after.raw
 ```
 
-The raw reader/writer supports the affine/ReLU/affine topology in text and binary, including pretrained weights, biases, node names and component learning rates. The raw writer resets ReLU diagnostic counters. The basic recipe works end to end with the wheel. Reproducing the original stage-9 network, multi-input pipeline and its full set of nnet3 commands remains a separate milestone.
+The raw reader/writer supports the affine/ReLU/affine topology in text and binary, including pretrained weights, biases, node names and component learning rates. The raw writer resets ReLU diagnostic counters. The basic recipe works end to end with the wheel. For the multi-input stage-9 model and full training schedule, run the [chain2 CPU driver](../chain2/README.md).

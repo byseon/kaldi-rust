@@ -7,3 +7,4 @@
 
 - [Kaldi commands](kaldi-commands.md) lists installed and missing programs by upstream directory.
 - [Montreal Forced Aligner](mfa.md) covers the uv runtime and the Rust GMM and chain alignment backends.
+- [Six-layer chain2 TDNN](../egs/mini_librispeech/chain2/README.md) runs the full mini LibriSpeech CPU training and development decoding recipe.

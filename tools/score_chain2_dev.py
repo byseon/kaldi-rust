@@ -3,6 +3,7 @@
 import argparse
 from contextlib import ExitStack
 import gzip
+from io import BytesIO
 from importlib.metadata import version
 import json
 from pathlib import Path
@@ -11,11 +12,29 @@ from tempfile import TemporaryDirectory
 import time
 
 from kaldi_rust import _native, word_errors
-from kaldi_rust.lattice_cli import iter_lattices
+from kaldi_rust.lattice_cli import _read_lattice, iter_lattices
 from train_chain2_cpu import checksum, save, transcript
 
 
 GRID = [(weight, penalty) for penalty in (0., 0.5, 1.) for weight in range(7, 18)]
+
+
+def rescored_text(lattice):
+    """Write the compact ark,t record emitted by lmrescore_const_arpa.sh."""
+    start, states = lattice.parts()
+    def weight(graph, acoustic, alignment):
+        if not graph and not acoustic and not alignment:
+            return ""
+        return f"\t{graph:.6g},{acoustic:.6g}," + "_".join(map(str, alignment))
+
+    lines = [""]
+    for state in [start, *(s for s in range(len(states)) if s != start)]:
+        final, arcs = states[state]
+        for dest, symbol, graph, acoustic, ali in arcs:
+            lines.append(f"{state}\t{dest}\t{symbol}" + weight(graph, acoustic, ali))
+        if final is not None:
+            lines.append(str(state) + weight(*final))
+    return ("\n".join(lines) + "\n\n").encode()
 
 
 def check_decode_inputs(directory, words_digest, reference_digest):
@@ -84,8 +103,9 @@ class WordErrorRate:
 
 
 class LatticeGrid:
-    def __init__(self, directory, stack):
+    def __init__(self, directory, stack, text_archive=False):
         self.directory = directory
+        self.text_archive = text_archive
         self.stats = {point: WordErrorRate() for point in GRID}
         directory.mkdir()
         self.archive = stack.enter_context(gzip.open(directory / "lat.1.gz", "wb", compresslevel=1))
@@ -95,7 +115,14 @@ class LatticeGrid:
         self.outputs = {p: stack.enter_context((details / f"{p[0]}.{p[1]:.1f}.tra").open("w")) for p in GRID}
 
     def score(self, key, lattice, reference, symbols):
-        self.archive.write(key.encode() + b" " + lattice.bytes())
+        if self.text_archive:
+            # The upstream tglarge archive rounds weights to six significant
+            # digits. A few near-tied paths change after that round trip.
+            record = rescored_text(lattice)
+            lattice = _read_lattice(BytesIO(record))
+        else:
+            record = lattice.bytes()
+        self.archive.write(key.encode() + b" " + record)
         for point in GRID:
             weight, penalty = point
             # local/score.sh uses lattice-scale --inv-acoustic-scale=LMWT,
@@ -177,7 +204,7 @@ def main(argv=None):
         work = Path(temporary)
         with ExitStack() as stack:
             small = LatticeGrid(work / "tgsmall", stack)
-            large = LatticeGrid(work / "tglarge", stack)
+            large = LatticeGrid(work / "tglarge", stack, text_archive=True)
             for key, raw_lat in iter_lattices("ark:gunzip -c " + shlex.quote(str(raw)) + " |"):
                 if key not in refs or key in seen:
                     raise ValueError(f"missing reference or duplicate lattice for {key}")

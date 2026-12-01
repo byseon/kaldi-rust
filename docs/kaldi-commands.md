@@ -109,4 +109,4 @@ Source: [Kaldi executable directories](https://github.com/kaldi-asr/kaldi/tree/e
 
 ## Other wheel commands
 
-`fstarcsort`, `fstcompile`, `fstcompose`, `fstconvert`, `fstinfo`, `fstprint`, `fstproject`, `fstrandgen`, `fstrmepsilon`, `fsttopsort`, `kaldi-rust-mfa-align`, `kaldi-rust-mfa-corpus-align`, `kaldi-rust-mfa-runtime`, `kaldi-rust-multilingual-align`, `kaldi-rust-train-chain`, `kaldi-rust-train-chain-egs`, `mfa`
+`fstarcsort`, `fstcompile`, `fstcompose`, `fstconvert`, `fstinfo`, `fstprint`, `fstproject`, `fstrandgen`, `fstrmepsilon`, `fsttopsort`, `kaldi-rust-mfa-align`, `kaldi-rust-mfa-corpus-align`, `kaldi-rust-mfa-runtime`, `kaldi-rust-train-chain`, `kaldi-rust-train-chain-egs`, `mfa`

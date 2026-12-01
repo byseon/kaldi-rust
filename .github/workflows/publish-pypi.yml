@@ -25,12 +25,12 @@ jobs:
           sha256sum --check SHA256SUMS
           mkdir ../publish
           python - <<'PY'
-          import hashlib, shutil, tomllib, zipfile
+          import shutil, tomllib, zipfile
           from email.parser import BytesParser
           from pathlib import Path
           version = tomllib.loads(Path('../Cargo.toml').read_text())['package']['version'].replace('-alpha.', 'a')
           for row in Path('SHA256SUMS').read_text().splitlines():
-              digest, name = row.split()
+              _, name = row.split()
               path = Path(name)
               if path.name != name or not name.startswith(f'kaldi_rust-{version}-') or path.suffix != '.whl':
                   raise ValueError(name)

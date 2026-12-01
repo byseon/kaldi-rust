@@ -57,6 +57,7 @@ def build(args):
             pybind = distribution("pybind11")
             pybind_license, = (f for f in pybind.files or () if f.name == "LICENSE" and ".dist-info/" in str(f))
             notices = [("pybind11-LICENSE", Path(pybind.locate_file(pybind_license))),
+                       ("MFA-native-notices.txt", Path(__file__).with_name("license_texts") / "MFA-native-notices.txt"),
                        *((f"{p.resolve().parent.name}-{p.name}", p) for p in args.notice)]
             headers, sep, description = body.partition(b"\n\n")
             if not sep:

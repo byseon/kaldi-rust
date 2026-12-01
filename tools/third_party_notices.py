@@ -104,7 +104,7 @@ def generated():
 
 def check_wheel(path):
     with ZipFile(path) as wheel:
-        metadata, = (n for n in wheel.namelist() if n.endswith(".dist-info/METADATA"))
+        metadata, = (n for n in wheel.namelist() if n.count("/") == 1 and n.endswith(".dist-info/METADATA"))
         prefix = metadata.rsplit("/", 1)[0] + "/licenses/"
         headers = BytesParser().parsebytes(wheel.read(metadata))
         if headers.get("License-Expression") != "Apache-2.0":
@@ -115,6 +115,13 @@ def check_wheel(path):
             name = source.relative_to(ROOT).as_posix()
             if name not in declared or wheel.read(prefix + name) != source.read_bytes():
                 raise ValueError(f"{path}: missing or changed license file {name}")
+        if any(n.startswith("kaldi_rust/_mfa_vendor/") for n in wheel.namelist()):
+            source = ROOT / "tools/license_texts/MFA-native-notices.txt"
+            if source.name not in declared or wheel.read(prefix + source.name) != source.read_bytes():
+                raise ValueError(f"{path}: missing native binding notices")
+        for name in declared:
+            if not wheel.read(prefix + name):
+                raise ValueError(f"{path}: empty license file {name}")
         print(f"{path.name}: {len(sources)} byte-identical license files declared in METADATA")
 
 
