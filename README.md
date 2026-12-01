@@ -1,5 +1,7 @@
 # kaldi-rust
 
+[한국어 사용 안내](#한국어-사용-안내)
+
 kaldi-rust packages Rust implementations of Kaldi speech tools as a Python wheel. It supports transcript alignment with Montreal Forced Aligner (MFA), GMM acoustic model training, basic chain TDNN training, and speech recognition with a word-search graph.
 
 ## Contents
@@ -24,14 +26,12 @@ This walkthrough aligns the spoken sentence “Where is my brother now?” and p
 
 ### 1. Install the wheel and MFA
 
-The checked-in wheel and automatic MFA runtime target **Apple Silicon macOS with native CPython 3.12** for this walkthrough. Start in a terminal with Git and uv installed. uv can fetch the requested Python version. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+The PyPI wheel and automatic MFA runtime target **Apple Silicon macOS with native CPython 3.12** for this walkthrough. Start in a terminal with uv installed. uv can fetch the requested Python version. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```sh
-git clone https://github.com/byseon/kaldi-rust.git
-cd kaldi-rust
 uv venv --python 3.12 .venv
 source .venv/bin/activate
-uv pip install './dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl[mfa]'
+uv pip install 'kaldi-rust[mfa]'
 kaldi-rust-mfa-runtime -- mfa version
 ```
 
@@ -108,18 +108,19 @@ For multiple speakers, keep the per-speaker directories and omit `--single_speak
 
 ## Install the standalone Kaldi tools
 
-Prebuilt wheels are available for Apple Silicon macOS and x86_64 Linux (glibc 2.28 or newer). This example uses macOS. [Linux installation and NVIDIA training](#linux-with-nvidia-cuda)
+Install the prebuilt wheel from PyPI on Apple Silicon (macOS 11+) or x86_64 Linux (glibc 2.28+). Both wheels support CPython 3.10 or newer. Run these commands in any directory. [PyPI package](https://pypi.org/project/kaldi-rust/)
 
 ```sh
-uv venv --python 3.12
-uv pip install ./dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl
-uv run --no-sync compute-mfcc-feats --help
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install kaldi-rust
+compute-mfcc-feats --help
 ```
 
-For command-line use only, a matching prebuilt wheel can also be installed into uv's isolated tool environment. The following command uses Apple Silicon macOS.
+To make the commands available across projects, use uv's isolated tool environment.
 
 ```sh
-uv tool install --python 3.12 ./dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl
+uv tool install --python 3.12 kaldi-rust
 kaldi-rust-train-chain --help
 ```
 
@@ -129,32 +130,32 @@ To rebuild from source, install a Rust toolchain and run `uv build --wheel`. The
 
 ### Apple Silicon macOS
 
-On **Apple Silicon macOS**, the [GPU-enabled wheel](dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl) includes native Metal training through wgpu. From the repository root, install it in a Python environment and check that the trainer lists `--gpu-backend`.
+On **Apple Silicon macOS**, the [GPU-enabled wheel](dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl) includes native Metal training through wgpu. Install it from PyPI in a Python environment and check that the trainer lists `--gpu-backend`.
 
 ```sh
 uv venv --python 3.12 .venv
 source .venv/bin/activate
-uv pip install ./dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl
+uv pip install kaldi-rust
 kaldi-rust-train-chain --help
 ```
 
 To train with PyTorch MPS in the same environment, install the wheel's optional `torch` extra.
 
 ```sh
-uv pip install './dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl[torch]'
+uv pip install 'kaldi-rust[torch]'
 ```
 
 Build **1** in the filename identifies the GPU-enabled wheel. If you already have the earlier `0.1.0a5` wheel installed, add `--reinstall-package kaldi-rust` to the install command.
 
 ### Linux with NVIDIA CUDA
 
-Use the [Linux x86_64 wheel](dist/kaldi_rust-0.1.0a5-1-cp310-abi3-manylinux_2_28_x86_64.whl) on a glibc-based distribution (glibc 2.28 or newer). The wheel contains the compiled Rust extension. PyTorch supplies the CUDA runtime for training. Start on the GPU machine with a working NVIDIA driver and a recent version of uv. From the repository root, create an environment and let uv select PyTorch for the installed driver. [uv and PyTorch](https://docs.astral.sh/uv/guides/integration/pytorch/#automatic-backend-selection)
+Use the [Linux x86_64 wheel](dist/kaldi_rust-0.1.0a5-1-cp310-abi3-manylinux_2_28_x86_64.whl) on a glibc-based distribution (glibc 2.28 or newer). The wheel contains the compiled Rust extension. PyTorch supplies the CUDA runtime for training. Start on the GPU machine with a working NVIDIA driver and a recent version of uv. Create an environment and let uv select PyTorch for the installed driver. [uv and PyTorch](https://docs.astral.sh/uv/guides/integration/pytorch/#automatic-backend-selection)
 
 ```sh
 nvidia-smi
 uv venv --python 3.12 .venv
 source .venv/bin/activate
-uv pip install --only-binary :all: --torch-backend=auto './dist/kaldi_rust-0.1.0a5-1-cp310-abi3-manylinux_2_28_x86_64.whl[torch]'
+uv pip install --only-binary :all: --torch-backend=auto 'kaldi-rust[torch]'
 python -c 'import torch; assert torch.cuda.is_available(), "PyTorch cannot see a CUDA GPU"; print(torch.cuda.get_device_name(0), torch.version.cuda)'
 ```
 
@@ -261,3 +262,48 @@ The second project goal is to use the port to train and evaluate ASR on utteranc
 ## License
 
 Original kaldi-rust code is licensed under Apache 2.0. Kaldi, OpenFst and other third-party contributions retain their applicable licenses and notices. The wheel includes the project license and third-party notices. [Apache 2.0 license](LICENSE) · [Distribution and attributions](docs/licensing.md)
+
+## 한국어 사용 안내
+
+### MFA 설치
+
+Apple Silicon Mac에서 MFA로 정렬하려면 CPython 3.12 가상환경을 만들고 MFA용 추가 의존성을 설치하세요.
+
+```sh
+uv venv --python 3.12 .venv-mfa
+source .venv-mfa/bin/activate
+uv pip install 'kaldi-rust[mfa]'
+kaldi-rust-mfa-runtime -- mfa version
+```
+
+마지막 명령은 처음 실행할 때 네이티브 바인딩을 내려받고 MFA 버전 `3.4.4`를 표시합니다. [녹음·전사 준비부터 TextGrid 출력까지](#align-speech-with-montreal-forced-aligner)
+
+### 독립 Kaldi 도구 설치와 CPU·GPU 학습
+
+Apple Silicon Mac(macOS 11 이상)과 x86_64 Linux(glibc 2.28 이상)에서는 CPython 3.10 이상으로 아래 명령을 실행하면 됩니다. uv가 PyPI에서 환경에 맞는 wheel을 설치하므로 Rust 컴파일러나 소스 코드는 필요하지 않습니다. [PyPI 패키지](https://pypi.org/project/kaldi-rust/)
+
+```sh
+uv venv --python 3.12 .venv-kaldi
+source .venv-kaldi/bin/activate
+uv pip install kaldi-rust
+compute-mfcc-feats --help
+kaldi-rust-train-chain --help
+```
+
+Linux에서 NVIDIA GPU를 쓰려면 드라이버가 설치된 환경에서 다음 명령으로 PyTorch를 설치하고 GPU 이름을 확인하세요.
+
+```sh
+uv pip install --torch-backend=auto 'kaldi-rust[torch]'
+python -c 'import torch; print(torch.cuda.get_device_name(0))'
+```
+
+Apple Silicon에서는 기본 설치로 Metal(wgpu)을 쓸 수 있습니다. PyTorch MPS를 쓰려면 같은 환경에서 `uv pip install 'kaldi-rust[torch]'`를 실행하세요.
+
+특징과 모노폰 정렬을 준비한 mini LibriSpeech `s5` 디렉터리로 짧은 CUDA 학습을 실행합니다.
+
+```sh
+kaldi-rust-train-chain /path/to/s5 exp/chain-cuda \
+  --gpu-backend torch --torch-device cuda --limit 8 --epochs 2
+```
+
+Google Colab의 NVIDIA Tesla T4에서 두 에포크 동안 총 17,350프레임을 처리하고 저장된 모델을 다시 불러왔습니다. [CUDA 검증 결과와 설치 조건](#linux-with-nvidia-cuda) · [CPU와 Metal 학습 명령](#training-commands)
