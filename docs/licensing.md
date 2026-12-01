@@ -16,9 +16,19 @@ The project's original code is licensed under Apache 2.0. Cargo and Python packa
 
 The dependency inventory includes full notice texts and supplementary permissions that occur only in crate sources, including PyO3's buffer implementation and memoffset. The wheel's `.dist-info/METADATA` exposes each packaged notice through `License-File`. [Cargo dependency notices](../licenses/Rust-dependencies.txt) · [Rust standard-library report](../licenses/Rust-Std-COPYRIGHT.html) · [kaldi-fbank](https://github.com/ryaningli/kaldi-fbank)
 
+## Notices in the published macOS MFA wheel
+
+The CPython 3.12 Apple Silicon wheel for macOS 26+ bundles Kalpy 0.10.6, MFA 3.4.4 and native Kaldi libraries. The MIT licenses for Kalpy and MFA permit redistribution with their copyright and permission notices. Both upstream license files are present under `kaldi_rust/_mfa_vendor/`, in each distribution’s `.dist-info/licenses/LICENSE`. [Kalpy license](https://github.com/MontrealCorpusTools/kalpy/blob/main/LICENSE) · [MFA 3.4.4 release](https://pypi.org/project/Montreal-Forced-Aligner/3.4.4/)
+
+| Bundled library | Source-specific notice in the wheel |
+| --- | --- |
+| `libkaldi-lm.dylib` | The Mikolov RNNLM notice includes Tomas Mikolov’s copyright, the three BSD redistribution conditions and the disclaimer. It also identifies Kaldi’s Apache-licensed modifications. [Pinned RNNLM source](https://github.com/kaldi-asr/kaldi/blob/e02e35f0254bb033fab73d1df99fc34123e31d56/src/lm/mikolov-rnnlm-lib.cc) |
+| `libkaldi-util.dylib` | The libc++ notice for `kaldi::basic_filebuf` includes the University of Illinois/NCSA and MIT license texts and the contributor credits reproduced in the header. [Pinned file buffer source](https://github.com/kaldi-asr/kaldi/blob/e02e35f0254bb033fab73d1df99fc34123e31d56/src/util/basic-filebuf.h) |
+
+In the published `kaldi_rust-0.1.0a6-cp312-cp312-macosx_26_0_arm64.whl`, both source notices match the pinned originals byte for byte. The archive stores them in `kaldi_rust-0.1.0a6.dist-info/licenses/MFA-native-notices.txt` and declares the file in `METADATA`. The downloaded wheel’s SHA-256 is `bb4b9838ab9ff251ccc7c082f14dc122b6daa4f5d0fbffccd1c8471b3d2d971e`. [PyPI release files](https://pypi.org/project/kaldi-rust/0.1.0a6/#files) · [Bundled notice text](../tools/license_texts/MFA-native-notices.txt)
+
 ## File and data exceptions
 
-- The original Mikolov RNNLM implementation is BSD 3-Clause and Kaldi's modifications are Apache 2.0. The upstream libc++-derived file buffer offers MIT or the University of Illinois Open Source License. The MFA-enabled wheel reproduces their terms and attributions with the native libraries. [Bundled notices](../tools/license_texts/MFA-native-notices.txt)
 - The Fisher/Callhome Spanish `spron.pl` is GPLv3 and relies on LDC-licensed rule files. This launcher invokes scripts in the user's upstream tree. Carrying a new recipe or data helper into a release requires checking its own notice and required assets. [Upstream script and terms](https://github.com/kaldi-asr/kaldi/blob/e02e35f0254bb033fab73d1df99fc34123e31d56/egs/fisher_callhome_spanish/s5/local/spron.pl)
 - OpenSLR lists mini LibriSpeech audio as CC BY 4.0, the accompanying SLR11 language resources as public domain and Zeroth-Korean as CC BY 4.0. AISHELL-2 describes a noncommercial research/education restriction for its iOS data. Include the applicable attribution and terms when redistributing these assets. [Mini LibriSpeech](https://www.openslr.org/31/) · [SLR11](https://www.openslr.org/11/) · [Zeroth-Korean](https://www.openslr.org/40/) · [AISHELL-2 terms](https://github.com/kaldi-asr/kaldi/blob/e02e35f0254bb033fab73d1df99fc34123e31d56/egs/aishell2/README.md)
 

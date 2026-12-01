@@ -41,6 +41,7 @@ jobs:
               shutil.copy2(path, '../publish')
           PY
           python ../tools/check_release_wheels.py ../publish/*.whl
+          for wheel in ../publish/*.whl; do python ../tools/third_party_notices.py --wheel "$wheel"; done
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: publish/

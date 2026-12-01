@@ -348,6 +348,8 @@ The second project goal is to use the port to train and evaluate ASR on utteranc
 
 Original kaldi-rust code is licensed under Apache 2.0. Kaldi, OpenFst and other third-party contributions retain their applicable licenses and notices. The wheel includes the project license and third-party notices. [Apache 2.0 license](https://github.com/byseon/kaldi-rust/blob/main/LICENSE) · [Distribution and attributions](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md)
 
+The macOS MFA wheel includes the upstream MIT notices for Kalpy and MFA, plus the Mikolov RNNLM and libc++ notices for its bundled Kaldi libraries. [Notice locations in the published wheel](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md#notices-in-the-published-macos-mfa-wheel)
+
 ## 한국어 사용 안내
 
 “Where is my brother now?”를 듣고 *brother*가 어디서 시작하는지 짐작해 보세요. Colab에서 실행하면 파형 위에 다섯 단어의 경계가 표시됩니다. 단어 하나를 골라 다시 듣거나 Praat용 TextGrid를 내려받을 수 있습니다. [Colab에서 단어 정렬 예제 열기](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb)
@@ -373,6 +375,8 @@ uv run mfa align corpus english.dict english_us_arpa.zip grids --num_jobs 1 --si
 ```
 
 Rust가 발음 그래프를 만들고 정렬하면 MFA가 단어와 음소의 시간 구간을 TextGrid에 기록합니다. [녹음·전사 준비부터 TextGrid 출력까지](#align-speech-with-montreal-forced-aligner)
+
+macOS용 MFA wheel에는 Kalpy와 MFA의 MIT 고지, 함께 배포하는 Kaldi 라이브러리의 Mikolov RNNLM·libc++ 고지가 들어 있습니다. [배포 파일 안의 고지 위치와 원문](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md#notices-in-the-published-macos-mfa-wheel)
 
 ### 녹음 한 개를 언어 태그로 정렬하기
 

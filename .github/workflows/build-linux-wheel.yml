@@ -16,6 +16,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - name: Check notices in the release manifest, including the macOS MFA wheel
+        run: |
+          while read -r digest wheel; do
+            python3 tools/third_party_notices.py --wheel "dist/$wheel"
+          done < dist/SHA256SUMS
       - name: Build the stable-ABI wheel in manylinux
         run: |
           docker run --rm -v "$GITHUB_WORKSPACE:/io" -w /io \
