@@ -43,24 +43,26 @@ This walkthrough aligns the spoken sentence “Where is my brother now?” and p
 
 ### 1. Install the wheel and MFA
 
-The MFA-enabled kaldi-rust wheel targets **Apple Silicon, macOS 26 or later, and CPython 3.12**. Start in a terminal with uv installed. uv can fetch the requested Python version. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+The MFA-enabled kaldi-rust wheel targets **Apple Silicon, macOS 26 or later, and CPython 3.12**. Create a new project outside the kaldi-rust checkout. uv can fetch the requested Python version. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```sh
-uv venv --python 3.12 .venv
-source .venv/bin/activate
-uv pip install 'kaldi-rust[mfa]'
-mfa version
+mkdir mfa-demo
+cd mfa-demo
+uv init --python 3.12
+uv add 'kaldi-rust[mfa]'
+uv run mfa version
 ```
 
-`mfa version` prints `3.4.4`. The CPython 3.12 platform wheel includes upstream MFA and its bindings and routes `mfa align` to Rust. uv selects a single `kaldi-rust` wheel from PyPI and installs the Python dependencies from PyPI. [Runtime details](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#runtime)
+`uv run mfa version` prints `3.4.4`. The platform wheel includes upstream MFA and its bindings. `uv run mfa align` uses the Rust aligner. [Runtime details](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#runtime)
+
+`uv add` records the dependency in `pyproject.toml`, writes `uv.lock`, and installs it in the project environment. When you share this project, include both files and `.python-version`. On another supported Mac, run `uv sync` in the project directory to install the locked versions. [uv project guide](https://docs.astral.sh/uv/guides/projects/)
 
 ### 2. Prepare a recording and transcript
 
-Keep the environment active. The following commands download the Mini LibriSpeech development archive (126 MB), extract one 2.04-second recording, and write its transcript. Run the remaining steps from `mfa-demo/`. [Mini LibriSpeech on OpenSLR](https://www.openslr.org/31/)
+Run the remaining steps from the `mfa-demo` project directory. These commands download the Mini LibriSpeech development archive (126 MB), extract one 2.04-second recording, and write its transcript. [Mini LibriSpeech on OpenSLR](https://www.openslr.org/31/)
 
 ```sh
-mkdir -p mfa-demo/corpus/1272
-cd mfa-demo
+mkdir -p corpus/1272
 clip=1272-135031-0012
 curl -fL -o dev-clean-2.tar.gz https://www.openslr.org/resources/31/dev-clean-2.tar.gz
 tar -xOf dev-clean-2.tar.gz "LibriSpeech/dev-clean-2/1272/135031/$clip.flac" > "corpus/1272/$clip.flac"
@@ -92,13 +94,13 @@ For a different transcript, supply pronunciations for its words using the acoust
 Pass the corpus directory, pronunciation dictionary, acoustic model ZIP, and output directory in that order. The Rust corpus command uses GMM scoring by default.
 
 ```sh
-mfa align corpus english.dict english_us_arpa.zip grids --num_jobs 1 --single_speaker
+uv run mfa align corpus english.dict english_us_arpa.zip grids --num_jobs 1 --single_speaker
 ```
 
 Open the exported `.TextGrid` alongside the recording in Praat to inspect the `words` and `phones` tiers, or print the word intervals in seconds with the installed Python environment.
 
 ```sh
-python - <<'PYTHON'
+uv run python - <<'PYTHON'
 from pathlib import Path
 from praatio import textgrid
 
@@ -125,14 +127,14 @@ For multiple speakers, keep the per-speaker directories and omit `--single_speak
 
 ### Align a recording with language tags
 
-Use the same MFA environment as above. The platform wheel provides the alignment commands and the upstream model manager.
+Run these commands from the same uv project. The platform wheel provides the alignment commands and the upstream model manager.
 
 Next, download one acoustic model and matching dictionary for each language in your recordings. For Korean, US English and French, run the following once. Subsequent alignments use the local MFA store.
 
 ```sh
 for model in korean_mfa english_us_arpa french_mfa; do
-  mfa model download acoustic "$model"
-  mfa model download dictionary "$model"
+  uv run mfa model download acoustic "$model"
+  uv run mfa model download dictionary "$model"
 done
 ```
 
@@ -140,14 +142,14 @@ Write the words in the order they are spoken. Each tag applies until the next on
 
 ```sh
 printf '%s\n' '[ko] 안녕 [en] hello [fr] bonjour' > transcript.txt
-kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
+uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
 ```
 
 Tags are case-sensitive. `[ko]`, `[en]` and `[fr]` select the three installed models above. A tag can also be an exact model ID such as `[english_mfa]`. Separate the words as they appear in the dictionary, including for scripts without spaces. If you supply a single `--model`, plain untagged text also works.
 
 To override one language, append `--model en=/path/to/model.zip --dict en=/path/to/lexicon.dict`. Other tags still use the installed models. You can override just the dictionary. Lookup uses the explicit dictionary first, then a same-basename `.dict` beside the model, then the installed dictionary for that model.
 
-For missing words, install the matching MFA G2P model once (for example, `mfa model download g2p korean_mfa`). The aligner automatically generates the top pronunciation for each distinct missing word per tag and reuses it throughout the batch in memory. Known words keep their dictionary pronunciations and weights. Use `--g2p ko=/path/to/model.zip` for a compatible custom model. [Worked Korean G2P example](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#generate-missing-korean-pronunciations)
+For missing words, install the matching MFA G2P model once (for example, `uv run mfa model download g2p korean_mfa`). The aligner automatically generates the top pronunciation for each distinct missing word per tag and reuses it throughout the batch in memory. Known words keep their dictionary pronunciations and weights. Use `--g2p ko=/path/to/model.zip` for a compatible custom model. [Worked Korean G2P example](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#generate-missing-korean-pronunciations)
 
 The tagged aligner uses acoustic scale `0.1` for both languages and an English per-frame offset of `0.0`. If two vowels meet at a language switch, inspect the boundary in Praat. In the HiKE check, changing the pronunciation of *서사* left its boundary with *and* at 2.49 s. [HiKE pronunciation and boundary comparison](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#hike-pronunciation-and-boundary-comparison)
 
@@ -172,7 +174,7 @@ Save the following as `recordings.jsonl`, with one JSON object per recording and
 ```
 
 ```sh
-kaldi-rust-multilingual-align --batch recordings.jsonl
+uv run kaldi-rust-multilingual-align --batch recordings.jsonl
 ```
 
 The command reads the transcripts first, loads each distinct acoustic model once, and scans each needed dictionary once for the batch vocabulary. It processes recordings sequentially and computes features only for the language tags in each recording. Models stay in memory until the batch finishes. Each completed output is written separately. If alignment fails on a recording, processing stops and the files already written remain available. Manifest and resource errors can be reported before any recording is processed. The same `--model` and `--dict` overrides apply to the whole batch.
@@ -352,44 +354,53 @@ Original kaldi-rust code is licensed under Apache 2.0. Kaldi, OpenFst and other 
 
 ### MFA 설치
 
-macOS 26 이상인 Apple Silicon Mac에서 MFA로 정렬하려면 CPython 3.12 가상환경을 만들고 MFA용 추가 의존성을 설치하세요.
+macOS 26 이상인 Apple Silicon Mac에서 kaldi-rust 저장소 밖에 CPython 3.12 프로젝트를 만드세요.
 
 ```sh
-uv venv --python 3.12 .venv-mfa
-source .venv-mfa/bin/activate
-uv pip install 'kaldi-rust[mfa]'
-mfa version
+mkdir mfa-demo
+cd mfa-demo
+uv init --python 3.12
+uv add 'kaldi-rust[mfa]'
+uv run mfa version
 ```
 
-`mfa version`은 `3.4.4`를 표시합니다. 음성과 전사를 준비한 뒤 `mfa align corpus english.dict english_us_arpa.zip grids`를 실행하면 Rust가 발음 그래프를 만들고 정렬하며, MFA가 단어와 음소의 시간 구간을 TextGrid에 기록합니다. [녹음·전사 준비부터 TextGrid 출력까지](#align-speech-with-montreal-forced-aligner)
+`uv run mfa version`은 `3.4.4`를 표시합니다. `uv add`는 의존성을 `pyproject.toml`에 등록하고 `uv.lock`을 작성한 뒤 설치까지 마칩니다. 프로젝트를 공유할 때는 이 두 파일과 `.python-version`을 함께 커밋하세요. 프로젝트를 받은 사람은 같은 플랫폼에서 `uv sync`로 잠금 파일에 기록된 버전을 설치할 수 있습니다.
+
+음성과 전사, 발음 사전, 음향 모델을 준비한 뒤 같은 디렉터리에서 실행하세요.
+
+```sh
+uv run mfa align corpus english.dict english_us_arpa.zip grids --num_jobs 1 --single_speaker
+```
+
+Rust가 발음 그래프를 만들고 정렬하면 MFA가 단어와 음소의 시간 구간을 TextGrid에 기록합니다. [녹음·전사 준비부터 TextGrid 출력까지](#align-speech-with-montreal-forced-aligner)
 
 ### 녹음 한 개를 언어 태그로 정렬하기
 
-위에서 만든 MFA 가상환경을 활성화하세요. 다음 명령은 예제에 쓰는 세 언어의 모델과 한국어 G2P를 설치합니다.
+위에서 만든 `mfa-demo` 프로젝트 디렉터리에서 실행하세요. 다음 명령은 예제에 쓰는 세 언어의 모델과 한국어 G2P를 설치합니다.
 
 ```sh
 for model in korean_mfa english_us_arpa french_mfa; do
-  mfa model download acoustic "$model"
-  mfa model download dictionary "$model"
+  uv run mfa model download acoustic "$model"
+  uv run mfa model download dictionary "$model"
 done
-mfa model download g2p korean_mfa
+uv run mfa model download g2p korean_mfa
 ```
 
 녹음 내용을 UTF-8 텍스트로 적고, **언어가 바뀌는 곳에만** 태그를 붙입니다. 아래는 `recording.wav`에 “안녕 hello bonjour”가 들어 있는 경우입니다. 두 번째 명령에서 출력 확장자를 `.json`으로 바꾸면 같은 방식으로 정렬한 시간을 프로그램에서 읽을 수 있습니다.
 
 ```sh
 printf '%s\n' '[ko] 안녕 [en] hello [fr] bonjour' > transcript.txt
-kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
+uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
 ```
 
 - **모델 선택**. `[ko]`는 `korean_mfa`, `[en]`은 `english_us_arpa`, `[fr]`은 `french_mfa`를 선택합니다. 태그는 대소문자를 구분하며 줄이 바뀌어도 다음 태그까지 유지됩니다. `[english_mfa]`처럼 설치된 모델 ID를 직접 써도 됩니다. 함께 쓰는 음향 모델은 이 디코더가 읽을 수 있는 GMM-HMM이어야 하고 프레임 시간축이 맞아야 합니다. [모델 호환 조건](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#multilingual-alignment)
 - **단어 구분**. 일본어·중국어 등은 사전에서 찾을 단위로 띄어 씁니다. `[en]meeting[ko]을`처럼 한 어절의 접미사 앞에서도 모델을 바꿀 수 있습니다. 조사처럼 분리한 단위도 해당 언어의 사전에 있거나 발음을 직접 지정해야 합니다.
 - **경로 지정**. 한 언어만 다른 모델로 처리하려면 명령 끝에 `--model en=/path/to/model.zip --dict en=/path/to/lexicon.dict`를 붙입니다. 사전만 바꿀 때는 `--dict`만 써도 됩니다. 명시한 사전, 모델 옆의 같은 이름인 `.dict`, MFA 저장소의 사전 순서로 찾습니다. `--model`을 하나만 명시하면 단일 언어 전사는 태그를 생략할 수 있습니다.
-- **사전에 없는 단어**. 한국어는 `mfa model download g2p korean_mfa`로 G2P 모델을 한 번 설치합니다. 정렬기가 태그별 미등록 어절의 최상위 발음을 자동 생성합니다. 같은 태그에서 반복되는 어절은 배치 전체에서 한 번만 생성하며, 결과는 메모리에서 재사용합니다. 사전에 있는 단어는 기존 발음과 가중치를 사용합니다. 다른 호환 모델은 `--g2p ko=/path/to/model.zip`로 지정합니다. [한국어 G2P 실행 예시](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#generate-missing-korean-pronunciations)
+- **사전에 없는 단어**. 한국어는 `uv run mfa model download g2p korean_mfa`로 G2P 모델을 한 번 설치합니다. 정렬기가 태그별 미등록 어절의 최상위 발음을 자동 생성합니다. 같은 태그에서 반복되는 어절은 배치 전체에서 한 번만 생성하며, 결과는 메모리에서 재사용합니다. 사전에 있는 단어는 기존 발음과 가중치를 사용합니다. 다른 호환 모델은 `--g2p ko=/path/to/model.zip`로 지정합니다. [한국어 G2P 실행 예시](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#generate-missing-korean-pronunciations)
 - **언어 전환 경계**. 태그 정렬기는 두 언어에 음향 가중치 `0.1`을 쓰고 영어 프레임당 보정값은 `0.0`으로 둡니다. 서로 다른 언어의 모음이 이어질 때는 Praat에서 경계를 확인하세요. HiKE의 ‘서사 and’는 ‘서사’의 발음 후보를 바꿔도 경계가 2.49초였습니다. [HiKE 발음·경계 비교](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#hike-pronunciation-and-boundary-comparison)
 - **단어별 발음 직접 지정**. 입력을 단어별 JSON 배열로 바꾸고 해당 단어에 모델의 음소 기호로 `pronunciations`를 지정합니다. 그 언어의 모든 단어에 발음을 넣었다면 해당 언어의 사전을 생략할 수 있습니다.
 
-예를 들어 아래 전사를 `words.json`으로 저장한 뒤 `kaldi-rust-multilingual-align recording.wav words.json result.json`을 실행합니다. 이 예제의 녹음 내용은 “안녕 hello”입니다.
+예를 들어 아래 전사를 `words.json`으로 저장한 뒤 `uv run kaldi-rust-multilingual-align recording.wav words.json result.json`을 실행합니다. 이 예제의 녹음 내용은 “안녕 hello”입니다.
 
 ```json
 [
@@ -410,7 +421,7 @@ kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
 ```
 
 ```sh
-kaldi-rust-multilingual-align --batch recordings.jsonl
+uv run kaldi-rust-multilingual-align --batch recordings.jsonl
 ```
 
 전체 전사에서 언어 태그와 필요한 단어를 먼저 모읍니다. 서로 다른 음향 모델은 각각 한 번만 열고, 각 사전도 배치에 필요한 단어를 찾기 위해 한 번만 읽습니다. 이후 녹음을 순서대로 처리하고 각 녹음에 등장하는 언어에 대해서만 음향 특징을 계산합니다. `--model`과 `--dict`는 배치 전체에 적용됩니다. 목록이나 모델 설정 오류는 정렬을 시작하기 전에 보고될 수 있습니다. 개별 녹음 정렬 중 오류가 나면 그 지점에서 멈추며 이미 저장한 결과는 남습니다.
