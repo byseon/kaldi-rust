@@ -2,6 +2,10 @@ name: Build and verify the Linux core wheel
 
 on:
   workflow_dispatch:
+  push:
+    branches: ['codex/release-*']
+    paths-ignore:
+      - 'dist/**'
 
 permissions:
   contents: read
