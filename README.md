@@ -11,6 +11,7 @@ kaldi-rust packages Rust implementations of Kaldi speech tools as a Python wheel
   - [Run alignment and read the TextGrid](#4-run-alignment-and-read-the-textgrid)
 - [Install the standalone Kaldi tools](#install-the-standalone-kaldi-tools)
 - [Train a chain TDNN on CPU or GPU](#train-a-chain-tdnn-on-cpu-or-gpu)
+  - [Linux with NVIDIA CUDA](#linux-with-nvidia-cuda)
 - [Supported workflows](#supported-workflows)
 - [Compatibility milestones](#compatibility-milestones)
 - [Related implementations](#related-implementations)
@@ -107,7 +108,7 @@ For multiple speakers, keep the per-speaker directories and omit `--single_speak
 
 ## Install the standalone Kaldi tools
 
-From a checkout on Apple Silicon macOS, install the prebuilt wheel in a fresh Python environment.
+Prebuilt wheels are available for Apple Silicon macOS and x86_64 Linux (glibc 2.28 or newer). This example uses macOS. [Linux installation and NVIDIA training](#linux-with-nvidia-cuda)
 
 ```sh
 uv venv --python 3.12
@@ -122,9 +123,11 @@ uv tool install --python 3.12 ./dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0
 kaldi-rust-train-chain --help
 ```
 
-To rebuild from source, install a Rust toolchain and run `uv build --wheel`. The wheel contains the Rust extension and Kaldi-style executable entry points. A matching prebuilt wheel installs with uv or pip without a compiler, a Kaldi installation or Conda. The development builds exercised here use Apple Silicon and CPython. Publishing tested wheels on PyPI for multiple operating systems remains a release milestone.
+To rebuild from source, install a Rust toolchain and run `uv build --wheel`. The wheel contains the Rust extension and Kaldi-style executable entry points. A matching prebuilt wheel installs with uv or pip without a compiler, a Kaldi installation or Conda. The checked-in wheels target CPython 3.10 and newer.
 
 ## Train a chain TDNN on CPU or GPU
+
+### Apple Silicon macOS
 
 On **Apple Silicon macOS**, the [GPU-enabled wheel](dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl) includes native Metal training through wgpu. From the repository root, install it in a Python environment and check that the trainer lists `--gpu-backend`.
 
@@ -141,7 +144,30 @@ To train with PyTorch MPS in the same environment, install the wheel's optional 
 uv pip install './dist/kaldi_rust-0.1.0a5-1-cp310-abi3-macosx_11_0_arm64.whl[torch]'
 ```
 
-Build **1** in the filename identifies the GPU-enabled wheel. If you already have the earlier `0.1.0a5` wheel installed, add `--reinstall-package kaldi-rust` to the install command. Linux and Windows users need a build for their platform. PyTorch CUDA also requires a CUDA-enabled PyTorch installation. [PyTorch installation selector](https://pytorch.org/get-started/locally/)
+Build **1** in the filename identifies the GPU-enabled wheel. If you already have the earlier `0.1.0a5` wheel installed, add `--reinstall-package kaldi-rust` to the install command.
+
+### Linux with NVIDIA CUDA
+
+Use the [Linux x86_64 wheel](dist/kaldi_rust-0.1.0a5-1-cp310-abi3-manylinux_2_28_x86_64.whl) on a glibc-based distribution (glibc 2.28 or newer). The wheel contains the compiled Rust extension. PyTorch supplies the CUDA runtime for training. Start on the GPU machine with a working NVIDIA driver and a recent version of uv. From the repository root, create an environment and let uv select PyTorch for the installed driver. [uv and PyTorch](https://docs.astral.sh/uv/guides/integration/pytorch/#automatic-backend-selection)
+
+```sh
+nvidia-smi
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install --only-binary :all: --torch-backend=auto './dist/kaldi_rust-0.1.0a5-1-cp310-abi3-manylinux_2_28_x86_64.whl[torch]'
+python -c 'import torch; assert torch.cuda.is_available(), "PyTorch cannot see a CUDA GPU"; print(torch.cuda.get_device_name(0), torch.version.cuda)'
+```
+
+With features and monophone alignments in a prepared mini LibriSpeech `s5` directory, run a short training job.
+
+```sh
+kaldi-rust-train-chain /path/to/s5 exp/chain-cuda \
+  --gpu-backend torch --torch-device cuda --limit 8 --epochs 2
+```
+
+The command requires a CUDA device and prints its name. A successful run writes `exp/chain-cuda/final.raw` and records the device in `exp/chain-cuda/result.json`. If the device check fails, confirm the driver can see the GPU and select a compatible CUDA build of PyTorch. [PyTorch installation selector](https://pytorch.org/get-started/locally/)
+
+### Training commands
 
 Given a prepared mini LibriSpeech `s5` directory, choose one of these commands. Each writes its trained Kaldi model to `final.raw` in the experiment directory.
 
@@ -152,7 +178,7 @@ Given a prepared mini LibriSpeech `s5` directory, choose one of these commands. 
 | NVIDIA GPU with PyTorch CUDA | `kaldi-rust-train-chain /path/to/s5 exp/chain-cuda --gpu-backend torch --torch-device cuda` |
 | Apple GPU with PyTorch MPS | `kaldi-rust-train-chain /path/to/s5 exp/chain-mps --gpu-backend torch --torch-device mps` |
 
-The basic TDNN trainer sends forward and backward matrix multiplications to the selected GPU. The LF-MMI graph calculation runs on CPU. Check the training log or the `device` field in `result.json` to see which device ran. An explicit backend requires a usable GPU. Add `--use-gpu=optional` to allow a CPU fallback when the device is unavailable. Both backends were exercised on an Apple M4 Pro. [GPU training results](egs/mini_librispeech/chain/README.md#selecting-a-device)
+The basic TDNN trainer sends forward and backward matrix multiplications to the selected GPU. The LF-MMI graph calculation runs on CPU. Check the training log or the `device` field in `result.json` to see which device ran. An explicit backend requires a usable GPU. Add `--use-gpu=optional` to allow a CPU fallback when the device is unavailable. Native Metal and PyTorch MPS were exercised on an Apple M4 Pro. The Linux wheel was tested with CUDA-enabled PyTorch on a CPU runner. NVIDIA hardware training remains unverified. [GPU training results](egs/mini_librispeech/chain/README.md#selecting-a-device)
 
 The shell recipe accepts the same training options. For an existing mini LibriSpeech `s5` experiment with features and monophone alignments, run it from the checkout.
 
