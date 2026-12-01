@@ -1,6 +1,6 @@
 # kaldi-rust
 
-[한국어 사용 안내](#한국어-사용-안내)
+[Try word alignment in Colab](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb) · [한국어 사용 안내](#한국어-사용-안내)
 
 kaldi-rust packages Rust implementations of Kaldi speech tools as a Python wheel. It supports transcript alignment with Montreal Forced Aligner (MFA), GMM acoustic model training, six-layer chain TDNN training on CPU, and speech recognition with a word-search graph.
 
@@ -24,6 +24,8 @@ kaldi-rust packages Rust implementations of Kaldi speech tools as a Python wheel
 - [License](#license)
 
 ## Align speech with Montreal Forced Aligner
+
+Listen to “Where is my brother now?”, see all five words on the waveform, and play just *brother*. The CPU notebook also exports the word and phone boundaries for Praat. [Open the alignment example in Colab](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb)
 
 This walkthrough aligns the spoken sentence “Where is my brother now?” and produces a Praat TextGrid with a start and end time for each word and phone. MFA reads the corpus and exports the TextGrid. kaldi-rust compiles the transcript graph and aligns it against acoustic scores from a pretrained English GMM. You can run the example without training a model.
 
@@ -172,8 +174,6 @@ From the kaldi-rust checkout with its wheel installed, run the following with th
 ```
 
 ## Install the standalone Kaldi tools
-
-Try the GPU example in your browser. It downloads eight WAV recordings of spoken digits, extracts MFCCs, and trains a small chain TDNN on a Colab GPU. [Open the spoken-digit notebook in Colab](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/chain_tdnn_cuda.ipynb)
 
 Install the prebuilt wheel from PyPI on Apple Silicon (macOS 11+) or x86_64 Linux (glibc 2.28+). Both wheels support CPython 3.10 or newer. Run these commands in any directory. [PyPI package](https://pypi.org/project/kaldi-rust/)
 
@@ -332,6 +332,8 @@ Original kaldi-rust code is licensed under Apache 2.0. Kaldi, OpenFst and other 
 
 ## 한국어 사용 안내
 
+“Where is my brother now?”를 듣고 *brother*가 어디서 시작하는지 짐작해 보세요. Colab에서 실행하면 파형 위에 다섯 단어의 경계가 표시됩니다. 단어 하나를 골라 다시 듣거나 Praat용 TextGrid를 내려받을 수 있습니다. [Colab에서 단어 정렬 예제 열기](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb)
+
 ### MFA 설치
 
 macOS 26 이상인 Apple Silicon Mac에서 MFA로 정렬하려면 CPython 3.12 가상환경을 만들고 MFA용 추가 의존성을 설치하세요.
@@ -397,8 +399,6 @@ kaldi-rust-multilingual-align --batch recordings.jsonl
 전체 전사에서 언어 태그와 필요한 단어를 먼저 모읍니다. 서로 다른 음향 모델은 각각 한 번만 열고, 각 사전도 배치에 필요한 단어를 찾기 위해 한 번만 읽습니다. 이후 녹음을 순서대로 처리하고 각 녹음에 등장하는 언어에 대해서만 음향 특징을 계산합니다. `--model`과 `--dict`는 배치 전체에 적용됩니다. 목록이나 모델 설정 오류는 정렬을 시작하기 전에 보고될 수 있습니다. 개별 녹음 정렬 중 오류가 나면 그 지점에서 멈추며 이미 저장한 결과는 남습니다.
 
 ### 독립 Kaldi 도구 설치와 CPU·GPU 학습
-
-Colab에서 음성 파일로 바로 실습할 수 있습니다. 노트북은 영어 숫자 발음 녹음 8개를 내려받아 MFCC를 추출하고 GPU에서 작은 chain TDNN을 학습합니다. [Colab에서 음성 학습 예제 열기](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/chain_tdnn_cuda.ipynb)
 
 Apple Silicon Mac(macOS 11 이상)과 x86_64 Linux(glibc 2.28 이상)에서는 CPython 3.10 이상으로 아래 명령을 실행하면 됩니다. uv가 PyPI에서 환경에 맞는 wheel을 설치하므로 Rust 컴파일러나 소스 코드는 필요하지 않습니다. [PyPI 패키지](https://pypi.org/project/kaldi-rust/)
 
