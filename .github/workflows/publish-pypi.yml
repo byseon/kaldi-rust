@@ -40,6 +40,35 @@ jobs:
                       raise ValueError(f'wrong project or version in {name}')
               shutil.copy2(path, '../publish')
           PY
+          python ../tools/check_release_wheels.py ../publish/*.whl
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: publish/
+
+  verify-linux-install:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Install the published Linux wheel from PyPI
+        run: |
+          python -m pip install uv
+          uv venv --python 3.12
+          source .venv/bin/activate
+          version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"].replace("-alpha.", "a"))')
+          for delay in 0 5 15 30 60; do
+            sleep "$delay"
+            if uv --no-cache pip install --index-url https://pypi.org/simple --only-binary :all: "kaldi-rust==$version"; then
+              break
+            fi
+          done
+          python -c 'import sys; from importlib.metadata import version; from kaldi_rust import ChainTdnn; assert version("kaldi-rust") == sys.argv[1]' "$version"
+          kaldi-rust-multilingual-align --help
+          python -m unittest discover -s tests -p test_chain_recipe.py

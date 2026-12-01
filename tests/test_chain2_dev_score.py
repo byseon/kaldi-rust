@@ -51,6 +51,11 @@ class Chain2DevScore(unittest.TestCase):
             self.assertEqual(result["direct"]["deletions"], 1)
             self.assertEqual(result["tgsmall"]["best"]["errors"], 0)
             self.assertEqual(len(result["tglarge"]["grid"]), 33)
+            with gzip.open(out / "tglarge/lat.1.gz", "rt") as archive:
+                costs = [field.split(",")[:2] for line in archive for field in line.split() if "," in field]
+            self.assertTrue(costs)
+            for graph, acoustic in costs:
+                self.assertEqual((graph, acoustic), (f"{float(graph):.6g}", f"{float(acoustic):.6g}"))
             self.assertEqual((out / "tgsmall/scoring/7.0.0.tra").read_text(), "utt 4\n")
             changed = out / "tgsmall/scoring/17.0.0.tra"
             self.assertEqual(changed.read_text(), "utt 5\n")

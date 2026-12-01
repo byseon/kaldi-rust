@@ -39,6 +39,8 @@ The defaults allow four concurrent preparation jobs and two independent i-vector
 
 ## Results
 
+The four-epoch natural-gradient CPU run decoded all 1,089 utterances in `dev-clean-2`. Direct one-best scoring gave **17.56% WER** on 20,138 reference words (350 insertions, 560 deletions, 2,627 substitutions). Stage 24 scores the lattices separately across language-model weights and word insertion penalties.
+
 From `chain2-work/egs/mini_librispeech/s5`, the extractor is `exp/nnet3/extractor/final.ie`. The training and development vectors are `exp/nnet3/ivectors_train_clean_5_sp_hires/ivector_online.scp` and `exp/nnet3/ivectors_dev_clean_2_hires/ivector_online.scp`. The word graph is `exp/chain2/tree_sp/graph_tgsmall/HCLG.fst`.
 
 The CPU outputs live in `exp/chain2/tdnn1a_sp/training-cpu`. `final.mdl` is the combined acoustic model. `dev.lat.gz`, `dev.hyp`, `log/wer.log` and `result.json` contain the development lattices, transcripts, strict WER and run metrics. Stage 24 writes the two language-model scores and their scoring grids under `canonical-scoring`, with a summary in `canonical-scoring/result.json`. Each preparation and training directory has its own job logs.
