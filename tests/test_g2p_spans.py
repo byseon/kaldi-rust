@@ -61,7 +61,7 @@ class TestKoreanG2pSpan(unittest.TestCase):
                 ("\u0255\u02b0", "i", "n", "b", "\u0250", "\u027e", "\u0268", "\u026d"),
                 ("\u0255\u02b0", "i", "n", "k\u0348", "o"),
                 ("\u0255\u02b0", "i", "n", "\u0261", "o"),
-                ("h", "\u025b", "t\u031a", "t\u0348", "\u0250"),
+                ("\u0266", "\u025b", "t\u031a", "t\u0348", "\u0250"),
             ],
         )
         self.assertNotEqual(result[1], result[2])
@@ -105,6 +105,99 @@ class TestKoreanG2pSpan(unittest.TestCase):
             {"국물": {("k", "u", "\u014b", "m", "u", "\u026d"): 1.0}},
         )
 
+    def test_predict_span_cross_word_phonology_and_duplicates(self) -> None:
+        cases = [
+            (
+                ["집", "안"],
+                "집 안",
+                [
+                    ("t\u0255", "i"),
+                    ("b", "\u0250", "n"),
+                ],
+            ),
+            (
+                ["집", "안", "집", "안"],
+                "집 안 집 안",
+                [
+                    ("t\u0255", "i"),
+                    ("b", "\u0250", "n"),
+                    ("d\u0291", "i"),
+                    ("b", "\u0250", "n"),
+                ],
+            ),
+            (
+                ["올", "리가"],
+                "올 리가",
+                [
+                    ("o", "\u028e"),
+                    ("\u028e", "i", "\u0261", "\u0250"),
+                ],
+            ),
+            (
+                ["올", "라디오"],
+                "올 라디오",
+                [
+                    ("o", "\u026d"),
+                    ("\u026d", "\u0250", "d", "i", "o"),
+                ],
+            ),
+            (
+                ["국", "물", "국", "물"],
+                "국 물 국 물",
+                [
+                    ("k", "u", "\u014b"),
+                    ("m", "u", "\u026d"),
+                    ("\u0261", "u", "\u014b"),
+                    ("m", "u", "\u026d"),
+                ],
+            ),
+        ]
+        for words, spoken, expected in cases:
+            sentence = " ".join(words)
+            spy = _SpyG2p({sentence: spoken})
+            with self.subTest(words=words, spoken=spoken):
+                with mock.patch.object(g2p_korean, "_get_g2p", return_value=spy):
+                    result = g2p_korean.predict_span("ko", words)
+                self.assertEqual(spy.calls, [sentence])
+                self.assertEqual(len(result), len(words))
+                self.assertEqual(result, expected)
+                for phones in result:
+                    self.assertTrue(phones)
+                    self.assertTrue(set(phones) <= g2p_korean.KOREAN_MFA_PHONES)
+
+    def test_predict_span_resets_at_breaks_and_preserves_single_word_predict(
+        self,
+    ) -> None:
+        spy = _SpyG2p({"집": "집", "안": "안", "올": "올", "리가": "리가"})
+        with mock.patch.object(g2p_korean, "_get_g2p", return_value=spy):
+            self.assertEqual(
+                g2p_korean.predict_span("ko", ["집"]),
+                [("t\u0255", "i", "p\u031a")],
+            )
+            self.assertEqual(
+                g2p_korean.predict_span("ko", ["안"]),
+                [("\u0250", "n")],
+            )
+            self.assertEqual(
+                g2p_korean.predict_span("ko", ["올"]),
+                [("o", "\u026d")],
+            )
+            self.assertEqual(
+                g2p_korean.predict_span("ko", ["리가"]),
+                [("\u027e\u02b2", "i", "\u0261", "\u0250")],
+            )
+            self.assertEqual(
+                g2p_korean.predict("ko", ["집", "안"]),
+                {
+                    "집": {("t\u0255", "i", "p\u031a"): 1.0},
+                    "안": {("\u0250", "n"): 1.0},
+                },
+            )
+        self.assertEqual(
+            g2p_korean.hangul_to_phones("집 안"),
+            ("t\u0255", "i", "p\u031a", "\u0250", "n"),
+        )
+
     def test_predict_span_real_g2pk2(self) -> None:
         try:
             g2p_korean._get_g2p(g2p_korean.DEFAULT_VOICE)
@@ -113,12 +206,23 @@ class TestKoreanG2pSpan(unittest.TestCase):
 
         result = g2p_korean.predict_span("ko", ["국물", "한국어", "국물"])
         self.assertEqual(len(result), 3)
-        self.assertEqual(result[0], result[2])
         self.assertEqual(result[0], ("k", "u", "\u014b", "m", "u", "\u026d"))
         self.assertEqual(
             result[1],
-            ("h", "\u0250", "n", "\u0261", "u", "\u0261", "\u028c"),
+            ("\u0266", "\u0250", "n", "\u0261", "u", "\u0261", "\u028c"),
         )
+        self.assertEqual(result[2], ("\u0261", "u", "\u014b", "m", "u", "\u026d"))
+        self.assertNotEqual(result[0], result[2])
+
+        for words, expected in (
+            (["집", "안"], [("t\u0255", "i"), ("b", "\u0250", "n")]),
+            (["올", "리가"], [("o", "\u028e"), ("\u028e", "i", "\u0261", "\u0250")]),
+        ):
+            span_result = g2p_korean.predict_span("ko", words)
+            self.assertEqual(span_result, expected)
+            for phones in span_result:
+                self.assertTrue(set(phones) <= g2p_korean.KOREAN_MFA_PHONES)
+
         for phones in result:
             self.assertTrue(set(phones) <= g2p_korean.KOREAN_MFA_PHONES)
 

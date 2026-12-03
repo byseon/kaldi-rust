@@ -15,6 +15,7 @@ try:
     from test_mfa_align import make_model
 except ModuleNotFoundError:
     from tests.test_mfa_align import make_model
+from kaldi_rust.g2p import DEFAULT_ENGINE, parse_g2p_engines
 from kaldi_rust.mfa_model import pack_mini_mono
 
 
@@ -22,6 +23,67 @@ _HAS_MFA = all(
     importlib.util.find_spec(pkg)
     for pkg in ('_kalpy', 'kalpy', 'montreal_forced_aligner', 'pynini')
 )
+
+
+class TestParseG2pEnginesCsv(unittest.TestCase):
+    def test_csv_shorthand_and_whitespace(self):
+        self.assertEqual(
+            parse_g2p_engines(['fr=espeak-ng,es=epitran,ko=g2pk2']),
+            (DEFAULT_ENGINE, {'fr': 'espeak-ng', 'es': 'epitran', 'ko': 'g2pk2'}),
+        )
+        self.assertEqual(
+            parse_g2p_engines([' fr = espeak-ng , es = epitran , ko = g2pk2 ']),
+            (DEFAULT_ENGINE, {'fr': 'espeak-ng', 'es': 'epitran', 'ko': 'g2pk2'}),
+        )
+
+    def test_global_default_mixed_with_overrides_and_repeated_flags(self):
+        self.assertEqual(
+            parse_g2p_engines(['espeak-ng,ko=g2pk2']),
+            ('espeak-ng', {'ko': 'g2pk2'}),
+        )
+        self.assertEqual(
+            parse_g2p_engines([' ko = g2pk2 , espeak-ng ']),
+            ('espeak-ng', {'ko': 'g2pk2'}),
+        )
+        self.assertEqual(
+            parse_g2p_engines(['espeak-ng', 'fr=epitran,ko=g2pk2']),
+            ('espeak-ng', {'fr': 'epitran', 'ko': 'g2pk2'}),
+        )
+        self.assertEqual(
+            parse_g2p_engines(['fr=espeak-ng,es=epitran', 'ko=g2pk2']),
+            (DEFAULT_ENGINE, {'fr': 'espeak-ng', 'es': 'epitran', 'ko': 'g2pk2'}),
+        )
+
+    def test_rejects_empty_items(self):
+        for bad in (
+            [''],
+            ['   '],
+            [','],
+            [',fr=espeak-ng'],
+            ['fr=espeak-ng,'],
+            ['fr=espeak-ng,,ko=g2pk2'],
+            ['fr=espeak-ng, ,ko=g2pk2'],
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    parse_g2p_engines(bad)
+
+    def test_rejects_duplicates_and_invalid_entries(self):
+        for bad, pattern in (
+            (['fr=espeak-ng,fr=epitran'], 'duplicate G2P engine binding for fr'),
+            (['fr=espeak-ng, fr = epitran'], 'duplicate G2P engine binding for fr'),
+            (['fr=espeak-ng,es=epitran', 'fr=mfa'], 'duplicate G2P engine binding for fr'),
+            (['espeak-ng,epitran'], 'duplicate default G2P engine'),
+            (['espeak-ng,ko=g2pk2', 'mfa'], 'duplicate default G2P engine'),
+            (['espeak-ng', 'mfa,ko=g2pk2'], 'duplicate default G2P engine'),
+            (['fr=espeak-ng,es=unknown'], 'unsupported G2P engine'),
+            (['unknown,ko=g2pk2'], 'unsupported G2P engine'),
+            (['fr=,ko=g2pk2'], 'expected ENGINE or LANG=ENGINE'),
+            (['=espeak-ng,ko=g2pk2'], 'expected ENGINE or LANG=ENGINE'),
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, pattern):
+                    parse_g2p_engines(bad)
 
 
 @contextmanager

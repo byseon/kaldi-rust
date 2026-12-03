@@ -1346,6 +1346,336 @@ def _split_span_pronunciation(
     return groups
 
 
+_MAX_FULL_PREFIX_SPAN = 32
+_MAX_ANCHORED_WINDOW = 16
+
+
+def _has_mappable_phone_candidate(group: str) -> bool:
+    """Return True if a raw eSpeak group has at least one non-stress phone token."""
+    return any(
+        token.strip("\u02c8\u02cc")
+        for token in group.split(_PHONE_SEPARATOR)
+        if token
+    )
+
+
+def _validate_ownership_probe(
+    raw_probe: Any,
+    *,
+    probe_words: list[str],
+    probe_kind: str,
+    span: list[str],
+    lang: str,
+    family: str,
+    word_separator: str = _WORD_SEPARATOR,
+) -> list[str]:
+    """Validate that an ownership probe produces one well-formed group per word."""
+    try:
+        groups = _split_span_pronunciation(
+            raw_probe,
+            words=probe_words,
+            lang=lang,
+            family=family,
+            word_separator=word_separator,
+        )
+    except ValueError as exc:
+        raise ValueError(
+            f"eSpeak NG word group ownership check failed for tag {lang!r}, "
+            f"span {span!r} (model={family!r}) on {probe_kind} {probe_words!r}: "
+            f"{exc}"
+        ) from exc
+
+    for idx, (word, group) in enumerate(zip(probe_words, groups)):
+        if not _has_mappable_phone_candidate(group):
+            raise ValueError(
+                f"eSpeak NG word group ownership check failed for tag {lang!r}, "
+                f"span {span!r} (model={family!r}) on {probe_kind} {probe_words!r}: "
+                f"word {word!r} at index {idx} has no mappable phones "
+                f"(raw={raw_probe!r})"
+            )
+
+    return groups
+
+
+def _validate_bounded_span_ownership(
+    spec: VoiceSpec,
+    *,
+    word_list: list[str],
+    query_words: list[str],
+    lang: str,
+    voice: str | None,
+) -> list[str]:
+    """Validate span group ownership in a single phonemize call (n <= limit)."""
+    n = len(query_words)
+    joined_sentence = " ".join(query_words)
+    query_texts: list[str] = []
+    seen_queries: set[str] = set()
+
+    def _add_query(text: str) -> None:
+        if text not in seen_queries:
+            seen_queries.add(text)
+            query_texts.append(text)
+
+    _add_query(joined_sentence)
+    for token in query_words:
+        _add_query(token)
+
+    probes: list[tuple[str, str, list[str]]] = []
+    seen_words: set[str] = set()
+    for orig_word, token in zip(word_list, query_words):
+        if token not in seen_words:
+            seen_words.add(token)
+            probes.append((token, "word", [orig_word]))
+
+    if n >= 3:
+        for end in range(2, n):
+            prefix_text = " ".join(query_words[:end])
+            _add_query(prefix_text)
+            probes.append((prefix_text, "prefix", word_list[:end]))
+        for start in range(1, n - 1):
+            suffix_text = " ".join(query_words[start:])
+            _add_query(suffix_text)
+            probes.append((suffix_text, "suffix", word_list[start:]))
+
+    raw_outputs = _phonemize_with_espeak(
+        spec,
+        query_texts,
+        lang=lang,
+        voice=voice,
+        span=word_list,
+    )
+    output_by_text = dict(zip(query_texts, raw_outputs))
+
+    groups = _split_span_pronunciation(
+        output_by_text[joined_sentence],
+        words=word_list,
+        lang=lang,
+        family=spec.family,
+        word_separator=_WORD_SEPARATOR,
+    )
+
+    if n == 1:
+        return groups
+
+    validated_texts: set[str] = set()
+    for probe_text, probe_kind, probe_words in probes:
+        if probe_text in validated_texts:
+            continue
+        _validate_ownership_probe(
+            output_by_text[probe_text],
+            probe_words=probe_words,
+            probe_kind=probe_kind,
+            span=word_list,
+            lang=lang,
+            family=spec.family,
+            word_separator=_WORD_SEPARATOR,
+        )
+        validated_texts.add(probe_text)
+
+    return groups
+
+
+def _validate_long_span_ownership(
+    spec: VoiceSpec,
+    *,
+    word_list: list[str],
+    query_words: list[str],
+    lang: str,
+    voice: str | None,
+) -> list[str]:
+    """Validate span group ownership in bounded O(n) input size for long spans."""
+    n = len(query_words)
+    joined_sentence = " ".join(query_words)
+    query_texts: list[str] = []
+    seen_queries: set[str] = set()
+
+    def _add_query(text: str) -> None:
+        if text not in seen_queries:
+            seen_queries.add(text)
+            query_texts.append(text)
+
+    _add_query(joined_sentence)
+    for token in query_words:
+        _add_query(token)
+    for idx in range(n - 1):
+        _add_query(f"{query_words[idx]} {query_words[idx + 1]}")
+
+    raw_outputs = _phonemize_with_espeak(
+        spec,
+        query_texts,
+        lang=lang,
+        voice=voice,
+        span=word_list,
+    )
+    output_by_text = dict(zip(query_texts, raw_outputs))
+
+    groups = _split_span_pronunciation(
+        output_by_text[joined_sentence],
+        words=word_list,
+        lang=lang,
+        family=spec.family,
+        word_separator=_WORD_SEPARATOR,
+    )
+
+    isolated_groups: dict[str, str] = {}
+    for orig_word, token in zip(word_list, query_words):
+        if token in isolated_groups:
+            continue
+        word_groups = _validate_ownership_probe(
+            output_by_text[token],
+            probe_words=[orig_word],
+            probe_kind="word",
+            span=word_list,
+            lang=lang,
+            family=spec.family,
+            word_separator=_WORD_SEPARATOR,
+        )
+        isolated_groups[token] = word_groups[0]
+
+    validated_pairs: dict[str, list[str]] = {}
+    for idx in range(n - 1):
+        pair_text = f"{query_words[idx]} {query_words[idx + 1]}"
+        if pair_text in validated_pairs:
+            continue
+        validated_pairs[pair_text] = _validate_ownership_probe(
+            output_by_text[pair_text],
+            probe_words=word_list[idx : idx + 2],
+            probe_kind="pair",
+            span=word_list,
+            lang=lang,
+            family=spec.family,
+            word_separator=_WORD_SEPARATOR,
+        )
+
+    changed_indices = [
+        idx
+        for idx, (group, token) in enumerate(zip(groups, query_words))
+        if group != isolated_groups[token]
+    ]
+    if not changed_indices:
+        return groups
+
+    runs: list[tuple[int, int]] = []
+    run_start = changed_indices[0]
+    run_end = changed_indices[0]
+    for idx in changed_indices[1:]:
+        if idx == run_end + 1:
+            run_end = idx
+        else:
+            runs.append((run_start, run_end))
+            run_start = idx
+            run_end = idx
+    runs.append((run_start, run_end))
+
+    merged_windows: list[tuple[int, int]] = []
+    for r_start, r_end in runs:
+        w_start = max(0, r_start - 1)
+        w_end = min(n - 1, r_end + 1)
+        while (
+            w_start > 0
+            and isolated_groups[query_words[w_start]]
+            == isolated_groups[query_words[w_start - 1]]
+        ):
+            w_start -= 1
+        while (
+            w_end + 1 < n
+            and isolated_groups[query_words[w_end]]
+            == isolated_groups[query_words[w_end + 1]]
+        ):
+            w_end += 1
+        while merged_windows and w_start <= merged_windows[-1][1]:
+            prev_start, prev_end = merged_windows.pop()
+            w_start = min(prev_start, w_start)
+            w_end = max(prev_end, w_end)
+        merged_windows.append((w_start, w_end))
+
+    local_probes: list[tuple[str, str, list[str]]] = []
+    local_query_texts: list[str] = []
+    seen_local: set[tuple[str, int]] = set()
+    seen_local_texts: set[str] = set()
+    corroborations: list[tuple[int, tuple[str, int], int, list[str], int, int]] = []
+    probe_groups: dict[tuple[str, int], list[str]] = {
+        (joined_sentence, n): groups,
+        **{(text, 2): grp for text, grp in validated_pairs.items()},
+    }
+
+    def _queue_probe(
+        kind: str, sub_q: list[str], sub_orig: list[str]
+    ) -> tuple[str, int]:
+        text = " ".join(sub_q)
+        key = (text, len(sub_orig))
+        if key in probe_groups or key in seen_local:
+            return key
+        seen_local.add(key)
+        local_probes.append((text, kind, sub_orig))
+        if text not in output_by_text and text not in seen_local_texts:
+            seen_local_texts.add(text)
+            local_query_texts.append(text)
+        return key
+
+    for w_start, w_end in merged_windows:
+        win_len = w_end - w_start + 1
+        if win_len > _MAX_ANCHORED_WINDOW:
+            for idx in range(w_start, w_end + 1):
+                t_start = max(0, idx - 1)
+                t_end = min(n - 1, idx + 1)
+                sub_orig = word_list[t_start : t_end + 1]
+                key = _queue_probe(
+                    "window triplet",
+                    query_words[t_start : t_end + 1],
+                    sub_orig,
+                )
+                corroborations.append(
+                    (idx, key, idx - t_start, sub_orig, w_start, w_end)
+                )
+            continue
+        win_q = query_words[w_start : w_end + 1]
+        win_orig = word_list[w_start : w_end + 1]
+        _queue_probe("window", win_q, win_orig)
+        for end in range(2, win_len):
+            _queue_probe("window prefix", win_q[:end], win_orig[:end])
+        for start in range(1, win_len - 1):
+            _queue_probe("window suffix", win_q[start:], win_orig[start:])
+
+    if local_query_texts:
+        local_raw = _phonemize_with_espeak(
+            spec,
+            local_query_texts,
+            lang=lang,
+            voice=voice,
+            span=word_list,
+        )
+        output_by_text.update(zip(local_query_texts, local_raw, strict=True))
+
+    for text, kind, sub_orig in local_probes:
+        probe_groups[(text, len(sub_orig))] = _validate_ownership_probe(
+            output_by_text[text],
+            probe_words=sub_orig,
+            probe_kind=kind,
+            span=word_list,
+            lang=lang,
+            family=spec.family,
+            word_separator=_WORD_SEPARATOR,
+        )
+
+    for idx, key, center_offset, sub_orig, w_start, w_end in corroborations:
+        local_group = probe_groups[key][center_offset]
+        if local_group != groups[idx]:
+            win_len = w_end - w_start + 1
+            raise ValueError(
+                f"eSpeak NG word group ownership could not be verified within "
+                f"bounded validation for tag {lang!r}, span {word_list!r} "
+                f"(model={spec.family!r}): context-changed window "
+                f"{word_list[w_start : w_end + 1]!r} (length {win_len}, "
+                f"exceeding limit {_MAX_ANCHORED_WINDOW}) failed local context "
+                f"corroboration at word {word_list[idx]!r} (index {idx}): "
+                f"full-span group {groups[idx]!r} != local probe {sub_orig!r} "
+                f"group {local_group!r}"
+            )
+
+    return groups
+
+
 def predict_span(
     lang: str,
     words: Iterable[str],
@@ -1353,10 +1683,43 @@ def predict_span(
 ) -> list[tuple[str, ...]]:
     """Predict MFA model phone sequences for a contiguous word span via eSpeak NG.
 
-    Calls ``EspeakBackend.phonemize([joined_sentence], separator=..., strip=True)``
-    once for the entire span with explicit phone and word separators, strictly
-    validates output group count and boundaries without guessing, and maps every
-    word group to validated target MFA model phones.
+    Preserves full sentence context for the returned phones by mapping strictly
+    from the full joined sentence output, while validating 1:1 word-to-group
+    ownership rather than relying on equal group cardinality alone (which fails
+    when a multi-word merge and a token expansion offset each other and silently
+    shift word boundaries).
+
+    Validation strategy and complexity tradeoff:
+        - For spans up to ``_MAX_FULL_PREFIX_SPAN`` words, the full sentence,
+          unique individual words, and every proper prefix and suffix are
+          batched in a single ``EspeakBackend.phonemize(...)`` call. Individual
+          word probes catch independent expansions/deletions, and prefix/suffix
+          probes catch offsetting contextual merges and expansions while still
+          accepting arbitrary natural context-dependent phone changes (e.g.
+          French liaison, Spanish lenition, Korean assimilation) even across
+          consecutive words. Worst-case input size is bounded O(n^2) for
+          ``n <= _MAX_FULL_PREFIX_SPAN``.
+        - For longer spans (``len(words) > _MAX_FULL_PREFIX_SPAN``), unbounded
+          O(n^2) prefix expansion is avoided by running a linear O(n) pass over
+          the full sentence, unique isolated words, and unique adjacent word
+          pairs. Groups matching their isolated token act as anchors; contiguous
+          context-changed runs are expanded to unchanged boundary anchors
+          (skipping repeated identical isolated pronunciations) and validated
+          with local window prefixes/suffixes only up to
+          ``_MAX_ANCHORED_WINDOW``, keeping total work O(n). Unanchored
+          context-changed windows exceeding that limit are rejected explicitly
+          rather than guessing alignment.
+        - Tradeoff: strict isolated-token equality alone is O(n) everywhere but
+          would reject legitimate multi-word contextual phonology (e.g.
+          consecutive Spanish spirantization) and can still be fooled if an
+          unchanged homophone masks a shift. Exhaustive prefixes/suffixes allow
+          natural contextual phonology everywhere but scale O(n^2) on unbounded
+          spans. Combining bounded exhaustive prefixes/suffixes with O(n)
+          anchored window validation preserves natural FR/ES/KO contextual
+          phones and bounded computation, while explicitly rejecting uncertain
+          ownership (subject only to the black-box limit that a purely holistic
+          offsetting merge+split invisible to every proper sub-span cannot be
+          distinguished by separator counts alone).
 
     Args:
         lang: Transcript language tag (ISO tag, dialect, MFA model name, or an
@@ -1397,22 +1760,22 @@ def predict_span(
             )
         query_words.append(stripped)
 
-    joined_sentence = " ".join(query_words)
-    raw_outputs = _phonemize_with_espeak(
-        spec,
-        [joined_sentence],
-        lang=lang,
-        voice=voice,
-        span=word_list,
-    )
-
-    groups = _split_span_pronunciation(
-        raw_outputs[0],
-        words=word_list,
-        lang=lang,
-        family=spec.family,
-        word_separator=_WORD_SEPARATOR,
-    )
+    if len(query_words) <= _MAX_FULL_PREFIX_SPAN:
+        groups = _validate_bounded_span_ownership(
+            spec,
+            word_list=word_list,
+            query_words=query_words,
+            lang=lang,
+            voice=voice,
+        )
+    else:
+        groups = _validate_long_span_ownership(
+            spec,
+            word_list=word_list,
+            query_words=query_words,
+            lang=lang,
+            voice=voice,
+        )
 
     return [
         map_espeak_pronunciation(

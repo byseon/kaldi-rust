@@ -215,7 +215,14 @@ uv run kaldi-rust-multilingual-align mixed.wav mixed.txt mixed.TextGrid \
   --g2p-engine ko=espeak-ng
 ```
 
-The same `--g2p-engine` and `--g2p-voice` options also apply to `--batch recordings.jsonl`.
+To use several engines in one recording, mark each language switch in one transcript (for example, `[fr] bonjour [es] buenos días [ko] 안녕하세요`) and pass a comma-separated list to `--g2p-engine`. The corresponding acoustic models must be installed:
+
+```sh
+uv run kaldi-rust-multilingual-align recording.wav transcript.txt output.json \
+  --g2p-engine fr=espeak-ng,es=epitran,ko=g2pk2
+```
+
+You can also mix a global default with per-tag overrides in one option (for example, `--g2p-engine espeak-ng,ko=g2pk2`) or repeat `--g2p-engine` flags. The same `--g2p-engine` and `--g2p-voice` options also apply to `--batch recordings.jsonl`.
 
 ### Verification on recorded speech
 
@@ -231,6 +238,8 @@ A fresh uv project on Apple Silicon macOS 26 ran the multilingual CLI from the l
 | HiKE test row 20 | Korean g2pK2, English dictionary | 5 | 24 |
 | HiKE test row 20 | Korean eSpeak NG, English dictionary | 5 | 24 |
 | HiKE test row 20 | Default MFA for both tags | 5 | 24 |
+
+One 27.96-second WAV assembled from the French, Spanish and Korean FLEURS clips above was aligned with three engines in one CLI invocation. Its 23 French words used eSpeak NG, its 34 Spanish words used Epitran and its eight Korean words used g2pK2. All 281 phone intervals belonged to their tagged words. The separate HiKE row is a naturally code-switched utterance.
 
 On the eight-word Korean recording, a manual pronunciation at the fourth word split g2pK2 input into two calls containing three and four words. Every other word used g2pK2, including dictionary entries. On HiKE row 20 the default MFA path reproduced the word and phone frame boundaries of the published 0.1.0a6 wheel. An additional Spanish run used the acoustic archive and Epitran in an empty MFA model store.
 

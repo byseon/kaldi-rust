@@ -624,22 +624,49 @@ def test_predict_span_calls_phonemize_once_and_preserves_grouping_and_context(
     fake_backend_cls = _make_fake_backend_cls(
         supported={"fr-fr": "French", "es": "Spanish", "es-419": "LatAm", "ko": "Korean"},
         pronunciations={
-            (
-                "fr-fr",
-                "les amis et les chats",
-            ): "l|e|z a|m|i e l|e ʃ|a",
+            # French full span + isolated words (note isolated "les" has no liaison /z/)
+            # + proper prefixes and suffixes.
+            ("fr-fr", "les amis et les chats"): "l|e|z a|m|i e l|e ʃ|a",
+            ("fr-fr", "les"): "l|e",
+            ("fr-fr", "amis"): "a|m|i",
+            ("fr-fr", "et"): "e",
+            ("fr-fr", "chats"): "ʃ|a",
+            ("fr-fr", "les amis"): "l|e|z a|m|i",
+            ("fr-fr", "les amis et"): "l|e|z a|m|i e",
+            ("fr-fr", "les amis et les"): "l|e|z a|m|i e l|e",
+            ("fr-fr", "amis et les chats"): "a|m|i e l|e ʃ|a",
+            ("fr-fr", "et les chats"): "e l|e ʃ|a",
+            ("fr-fr", "les chats"): "l|e ʃ|a",
+            # Spanish full span + ownership probes.
             (
                 "es",
                 "seis datos veinte zapatos",
             ): "s|eɪ|s d|a|t|o|s b|eɪ|n|t|e θ|a|p|a|t|o|s",
-            (
-                "es-419",
-                "seis zapatos",
-            ): "s|eɪ|s s|a|p|a|t|o|s",
+            ("es", "seis"): "s|eɪ|s",
+            ("es", "datos"): "d|a|t|o|s",
+            ("es", "veinte"): "b|eɪ|n|t|e",
+            ("es", "zapatos"): "θ|a|p|a|t|o|s",
+            ("es", "seis datos"): "s|eɪ|s d|a|t|o|s",
+            ("es", "seis datos veinte"): "s|eɪ|s d|a|t|o|s b|eɪ|n|t|e",
+            ("es", "datos veinte zapatos"): "d|a|t|o|s b|eɪ|n|t|e θ|a|p|a|t|o|s",
+            ("es", "veinte zapatos"): "b|eɪ|n|t|e θ|a|p|a|t|o|s",
+            # LatAm Spanish 2-word span + isolated words.
+            ("es-419", "seis zapatos"): "s|eɪ|s s|a|p|a|t|o|s",
+            ("es-419", "seis"): "s|eɪ|s",
+            ("es-419", "zapatos"): "s|a|p|a|t|o|s",
+            # Korean full span + ownership probes.
             (
                 "ko",
                 "지금 커피 국물 프로그램",
             ): "tʃ|i|ɡ|ɯ|m kh|ʌ|ph|i ɡ|u|q|m|u|ɫ ph|ɯ|ɾ|o|ɡ|ɯ|ɾ|ɛ|m",
+            ("ko", "지금"): "tʃ|i|ɡ|ɯ|m",
+            ("ko", "커피"): "kh|ʌ|ph|i",
+            ("ko", "국물"): "ɡ|u|q|m|u|ɫ",
+            ("ko", "프로그램"): "ph|ɯ|ɾ|o|ɡ|ɯ|ɾ|ɛ|m",
+            ("ko", "지금 커피"): "tʃ|i|ɡ|ɯ|m kh|ʌ|ph|i",
+            ("ko", "지금 커피 국물"): "tʃ|i|ɡ|ɯ|m kh|ʌ|ph|i ɡ|u|q|m|u|ɫ",
+            ("ko", "커피 국물 프로그램"): "kh|ʌ|ph|i ɡ|u|q|m|u|ɫ ph|ɯ|ɾ|o|ɡ|ɯ|ɾ|ɛ|m",
+            ("ko", "국물 프로그램"): "ɡ|u|q|m|u|ɫ ph|ɯ|ɾ|o|ɡ|ɯ|ɾ|ɛ|m",
         },
     )
     monkeypatch.setattr(
@@ -696,23 +723,60 @@ def test_predict_span_calls_phonemize_once_and_preserves_grouping_and_context(
         ("p\u02b0", "\u0268", "\u027e", "o", "\u0261", "\u0268", "\u027e", "\u025b", "m"),
     ]
 
-    # Each span invoked phonemize([joined_sentence], separator=..., strip=True) ONCE.
+    # Each bounded span invoked phonemize(...) ONCE with full sentence first
+    # plus deduplicated isolated words, proper prefixes, and proper suffixes.
     assert [inst.language for inst in fake_backend_cls.instances] == [
         "fr-fr",
         "es",
         "es-419",
         "ko",
     ]
-    expected_joined = [
-        "les amis et les chats",
-        "seis datos veinte zapatos",
-        "seis zapatos",
-        "지금 커피 국물 프로그램",
+    expected_batches = [
+        [
+            "les amis et les chats",
+            "les",
+            "amis",
+            "et",
+            "chats",
+            "les amis",
+            "les amis et",
+            "les amis et les",
+            "amis et les chats",
+            "et les chats",
+            "les chats",
+        ],
+        [
+            "seis datos veinte zapatos",
+            "seis",
+            "datos",
+            "veinte",
+            "zapatos",
+            "seis datos",
+            "seis datos veinte",
+            "datos veinte zapatos",
+            "veinte zapatos",
+        ],
+        [
+            "seis zapatos",
+            "seis",
+            "zapatos",
+        ],
+        [
+            "지금 커피 국물 프로그램",
+            "지금",
+            "커피",
+            "국물",
+            "프로그램",
+            "지금 커피",
+            "지금 커피 국물",
+            "커피 국물 프로그램",
+            "국물 프로그램",
+        ],
     ]
-    for inst, joined in zip(fake_backend_cls.instances, expected_joined):
+    for inst, expected_batch in zip(fake_backend_cls.instances, expected_batches):
         assert len(inst.calls) == 1
         call_texts, call_sep, call_strip = inst.calls[0]
-        assert call_texts == [joined]
+        assert call_texts == expected_batch
         assert (call_sep.phone, call_sep.word, call_sep.syllable) == ("|", " ", None)
         assert call_strip is True
 
@@ -762,9 +826,23 @@ def test_predict_span_rejects_mismatched_and_malformed_outputs(
     monkeypatch.setenv("ESPEAK_DATA_PATH", "/prior/env-data")
 
     joined = " ".join(words)
+    pronunciations = {
+        ("fr-fr", "bonjour"): "b|ɔ̃|ʒ|u|ʁ",
+        ("fr-fr", "peut-être"): "p|ø t|ɛ|t|ʁ",
+        ("fr-fr", "le"): "l|ə",
+        ("fr-fr", "monde"): "m|ɔ̃|d",
+        ("fr-fr", "un"): "ɛ̃",
+        ("fr-fr", "deux"): "d|ø",
+        ("fr-fr", "trois"): "t|ʁ|w|a",
+        ("fr-fr", "bonjour le"): "b|ɔ̃|ʒ|u|ʁ l|ə",
+        ("fr-fr", "le monde"): "l|ə m|ɔ̃|d",
+        ("fr-fr", "un deux"): "ɛ̃ d|ø",
+        ("fr-fr", "deux trois"): "d|ø t|ʁ|w|a",
+    }
+    pronunciations[("fr-fr", joined)] = raw_span
     fake_backend_cls = _make_fake_backend_cls(
         supported={"fr-fr": "French"},
-        pronunciations={("fr-fr", joined): raw_span},
+        pronunciations=pronunciations,
     )
     monkeypatch.setattr(
         g2p_espeak,
@@ -789,6 +867,446 @@ def test_predict_span_rejects_mismatched_and_malformed_outputs(
     assert os.environ.get("ESPEAK_DATA_PATH") == "/prior/env-data"
     assert _FakeEspeakWrapper._ESPEAK_LIBRARY == "/prior/libespeak.so"
     assert _FakeEspeakWrapper.data_path == "/prior/data"
+
+
+@pytest.mark.parametrize(
+    ("words", "pronunciations", "expected_fragments"),
+    [
+        # Actual compensated regression: "parce que" merges (2 -> 1) while "123"
+        # expands (1 -> 2), yielding 3 groups for 3 words.
+        (
+            ["parce", "que", "123"],
+            {
+                ("fr-fr", "parce que 123"): "p|a|ʁ|s|k|ə s|ɑ̃ v|ɛ̃|t|t|ʁ|w|a",
+                ("fr-fr", "parce"): "p|a|ʁ|s",
+                ("fr-fr", "que"): "k|ə",
+                ("fr-fr", "123"): "s|ɑ̃ v|ɛ̃|t|t|ʁ|w|a",
+                ("fr-fr", "parce que"): "p|a|ʁ|s|k|ə",
+                ("fr-fr", "que 123"): "k|ə s|ɑ̃ v|ɛ̃|t|t|ʁ|w|a",
+            },
+            ["ownership check failed", "on word ['123']", "expected 1", "got 2"],
+        ),
+        # Purely contextual offsetting merge + expansion where every isolated word
+        # yields 1 group: caught by proper prefix group count.
+        (
+            ["parce", "que", "dix"],
+            {
+                ("fr-fr", "parce que dix"): "p|a|ʁ|s|k|ə d|i s|i",
+                ("fr-fr", "parce"): "p|a|ʁ|s",
+                ("fr-fr", "que"): "k|ə",
+                ("fr-fr", "dix"): "d|i|s",
+                ("fr-fr", "parce que"): "p|a|ʁ|s|k|ə",
+                ("fr-fr", "que dix"): "k|ə d|i|s",
+            },
+            [
+                "ownership check failed",
+                "on prefix ['parce', 'que']",
+                "expected 2",
+                "got 1",
+            ],
+        ),
+        # Reverse-direction contextual expansion + merge where isolated words and
+        # proper prefixes match cardinality: caught by proper suffix group count.
+        (
+            ["dix", "parce", "que"],
+            {
+                ("fr-fr", "dix parce que"): "d|i s|i p|a|ʁ|s|k|ə",
+                ("fr-fr", "dix"): "d|i|s",
+                ("fr-fr", "parce"): "p|a|ʁ|s",
+                ("fr-fr", "que"): "k|ə",
+                ("fr-fr", "dix parce"): "d|i|s p|a|ʁ|s",
+                ("fr-fr", "parce que"): "p|a|ʁ|s|k|ə",
+            },
+            [
+                "ownership check failed",
+                "on suffix ['parce', 'que']",
+                "expected 2",
+                "got 1",
+            ],
+        ),
+        # Silent deleted token offsetting a multi-group token -> equal cardinality,
+        # caught by isolated word validation.
+        (
+            ["bonjour", "...", "123"],
+            {
+                ("fr-fr", "bonjour ... 123"): "b|ɔ̃|ʒ|u|ʁ s|ɑ̃ v|ɛ̃|t|t|ʁ|w|a",
+                ("fr-fr", "bonjour"): "b|ɔ̃|ʒ|u|ʁ",
+                ("fr-fr", "..."): "",
+                ("fr-fr", "123"): "s|ɑ̃ v|ɛ̃|t|t|ʁ|w|a",
+                ("fr-fr", "bonjour ..."): "b|ɔ̃|ʒ|u|ʁ",
+                ("fr-fr", "... 123"): "s|ɑ̃ v|ɛ̃|t|t|ʁ|w|a",
+            },
+            ["ownership check failed", "on word ['...']", "no pronunciation"],
+        ),
+        # Stress-only isolated token offsetting a contextual expansion.
+        (
+            ["bonjour", "x", "dix"],
+            {
+                ("fr-fr", "bonjour x dix"): "b|ɔ̃|ʒ|u|ʁ d|i s|i",
+                ("fr-fr", "bonjour"): "b|ɔ̃|ʒ|u|ʁ",
+                ("fr-fr", "x"): "\u02c8",
+                ("fr-fr", "dix"): "d|i|s",
+                ("fr-fr", "bonjour x"): "b|ɔ̃|ʒ|u|ʁ \u02c8",
+                ("fr-fr", "x dix"): "\u02c8 d|i|s",
+            },
+            ["ownership check failed", "on word ['x']", "no mappable phones"],
+        ),
+    ],
+)
+def test_predict_span_rejects_compensated_merge_and_expansion(
+    monkeypatch: pytest.MonkeyPatch,
+    words: list[str],
+    pronunciations: dict[tuple[str, str], str],
+    expected_fragments: list[str],
+) -> None:
+    _FakeEspeakWrapper.reset()
+    fake_backend_cls = _make_fake_backend_cls(
+        supported={"fr-fr": "French"},
+        pronunciations=pronunciations,
+    )
+    monkeypatch.setattr(
+        g2p_espeak,
+        "_load_espeak_dependencies",
+        lambda: (
+            fake_backend_cls,
+            _FakeEspeakWrapper,
+            _FakeSeparator,
+            "/bundled/libespeak-ng.dylib",
+            "/bundled/espeak-ng-data",
+        ),
+    )
+
+    with pytest.raises(ValueError) as exc_info:
+        g2p_espeak.predict_span("fr", words)
+    message = str(exc_info.value)
+    assert "'fr'" in message
+    assert repr(words) in message
+    for fragment in expected_fragments:
+        assert fragment in message
+    assert len(fake_backend_cls.instances) == 1
+    assert len(fake_backend_cls.instances[0].calls) == 1
+
+
+def test_predict_span_allows_single_group_digits_and_consecutive_contextual_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _FakeEspeakWrapper.reset()
+    fake_backend_cls = _make_fake_backend_cls(
+        supported={"fr-fr": "French", "es": "Spanish"},
+        pronunciations={
+            # Single-group digit token must remain valid (no blanket digit rejection).
+            ("fr-fr", "bonjour 5 chats"): "b|ɔ̃|ʒ|u|ʁ s|ɛ̃|k ʃ|a",
+            ("fr-fr", "bonjour"): "b|ɔ̃|ʒ|u|ʁ",
+            ("fr-fr", "5"): "s|ɛ̃|k",
+            ("fr-fr", "chats"): "ʃ|a",
+            ("fr-fr", "bonjour 5"): "b|ɔ̃|ʒ|u|ʁ s|ɛ̃|k",
+            ("fr-fr", "5 chats"): "s|ɛ̃|k ʃ|a",
+            # Consecutive Spanish spirantization (b/d/g -> β/ð/ɣ) differs from
+            # isolated forms on 4 adjacent words while preserving 1:1 ownership.
+            (
+                "es",
+                "la boca de goma bonita",
+            ): "l|a β|o|k|a ð|e ɣ|o|m|a β|o|n|i|t|a",
+            ("es", "la"): "l|a",
+            ("es", "boca"): "b|o|k|a",
+            ("es", "de"): "d|e",
+            ("es", "goma"): "ɡ|o|m|a",
+            ("es", "bonita"): "b|o|n|i|t|a",
+            ("es", "la boca"): "l|a β|o|k|a",
+            ("es", "la boca de"): "l|a β|o|k|a ð|e",
+            ("es", "la boca de goma"): "l|a β|o|k|a ð|e ɣ|o|m|a",
+            ("es", "boca de goma bonita"): "b|o|k|a ð|e ɣ|o|m|a β|o|n|i|t|a",
+            ("es", "de goma bonita"): "d|e ɣ|o|m|a β|o|n|i|t|a",
+            ("es", "goma bonita"): "ɡ|o|m|a β|o|n|i|t|a",
+        },
+    )
+    monkeypatch.setattr(
+        g2p_espeak,
+        "_load_espeak_dependencies",
+        lambda: (
+            fake_backend_cls,
+            _FakeEspeakWrapper,
+            _FakeSeparator,
+            "/bundled/libespeak-ng.dylib",
+            "/bundled/espeak-ng-data",
+        ),
+    )
+
+    fr_digits = g2p_espeak.predict_span("fr", ["bonjour", "5", "chats"])
+    assert fr_digits == [
+        ("b", "\u0254\u0303", "\u0292", "u", "\u0281"),
+        ("s", "\u025b\u0303", "k"),
+        ("\u0283", "a"),
+    ]
+
+    es_lenited = g2p_espeak.predict_span("es", ["la", "boca", "de", "goma", "bonita"])
+    assert es_lenited == [
+        ("l", "a"),
+        ("\u03b2", "o", "k", "a"),
+        ("\u00f0", "e"),
+        ("\u0263", "o", "m", "a"),
+        ("\u03b2", "o", "n", "i", "t\u032a", "a"),
+    ]
+    assert all(len(inst.calls) == 1 for inst in fake_backend_cls.instances)
+
+
+def test_predict_span_long_span_uses_bounded_computation_and_validates_ownership(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _make_callable_backend(resolver: Any) -> Any:
+        class _CallableBackend:
+            calls: list[list[str]] = []
+
+            @classmethod
+            def supported_languages(cls) -> dict[str, str]:
+                return {"fr-fr": "French"}
+
+            def __init__(self, language: str, *, with_stress: bool = False) -> None:
+                self.language = language
+
+            def phonemize(
+                self,
+                texts: list[str],
+                *,
+                separator: _FakeSeparator,
+                strip: bool = False,
+            ) -> list[str]:
+                self.__class__.calls.append(list(texts))
+                return [resolver(text) for text in texts]
+
+        return _CallableBackend
+
+    def _install(backend_cls: Any) -> None:
+        _FakeEspeakWrapper.reset()
+        monkeypatch.setattr(
+            g2p_espeak,
+            "_load_espeak_dependencies",
+            lambda: (
+                backend_cls,
+                _FakeEspeakWrapper,
+                _FakeSeparator,
+                "/bundled/libespeak-ng.dylib",
+                "/bundled/espeak-ng-data",
+            ),
+        )
+
+    n = g2p_espeak._MAX_FULL_PREFIX_SPAN + 12
+    cycle_prons = ("b|ɔ̃|ʒ|u|ʁ", "m|ɔ̃|d", "ʃ|a", "n|ɔ|t|ʁ")
+    base_words = [f"mot{i}" for i in range(n)]
+    base_map = {f"mot{i}": cycle_prons[i % 4] for i in range(n)}
+
+    # 1. Valid long span with localized contextual liaison: succeeds in bounded O(n)
+    #    tokens while preserving full-sentence contextual phones.
+    valid_words = list(base_words)
+    valid_words[5:7] = ["les", "amis"]
+    valid_words[25:27] = ["les", "amis"]
+
+    def _liaison_resolver(text: str) -> str:
+        toks = text.split()
+        out: list[str] = []
+        for idx, tok in enumerate(toks):
+            if tok == "les" and idx + 1 < len(toks) and toks[idx + 1] == "amis":
+                out.append("l|e|z")
+            elif tok == "les":
+                out.append("l|e")
+            elif tok == "amis":
+                out.append("a|m|i")
+            else:
+                out.append(base_map[tok])
+        return " ".join(out)
+
+    valid_backend = _make_callable_backend(_liaison_resolver)
+    _install(valid_backend)
+    valid_out = g2p_espeak.predict_span("fr", valid_words)
+    assert len(valid_out) == n
+    assert valid_out[5] == ("l", "e", "z")
+    assert valid_out[6] == ("a", "m", "i")
+    assert valid_out[25] == ("l", "e", "z")
+    assert valid_out[26] == ("a", "m", "i")
+    total_tokens = sum(
+        len(text.split()) for batch in valid_backend.calls for text in batch
+    )
+    # Full O(n^2) prefixes+suffixes for n=44 would send >1800 tokens; linear path stays bounded.
+    assert total_tokens < 6 * n
+
+    # 2. Long span with compensated 2-word merge + contextual expansion: caught in pass 1.
+    pair_comp_words = list(base_words)
+    pair_comp_words[2:4] = ["parce", "que"]
+    pair_comp_words[-1] = "dix"
+    pair_comp_full = " ".join(pair_comp_words)
+    extra_map = {**base_map, "parce": "p|a|ʁ|s", "que": "k|ə", "dix": "d|i|s"}
+
+    def _pair_comp_resolver(text: str) -> str:
+        if text == pair_comp_full:
+            toks = text.split()
+            out = [extra_map[tok] for tok in toks]
+            out[2:4] = ["p|a|ʁ|s|k|ə"]
+            out[-1:] = ["d|i", "s|i"]
+            return " ".join(out)
+        if text == "parce que":
+            return "p|a|ʁ|s|k|ə"
+        return " ".join(extra_map[tok] for tok in text.split())
+
+    _install(_make_callable_backend(_pair_comp_resolver))
+    with pytest.raises(ValueError) as exc_info:
+        g2p_espeak.predict_span("fr", pair_comp_words)
+    assert "on pair ['parce', 'que']" in str(exc_info.value)
+
+    # 3. Long span with 3-word contextual merge + local expansion where all 1-grams
+    #    and 2-grams pass: caught by local anchored window validation.
+    tri_words = list(base_words)
+    tri_words[10:14] = ["a0", "a1", "a2", "dix"]
+    tri_full = " ".join(tri_words)
+    tri_map = {**extra_map, "a0": "a", "a1": "e", "a2": "i"}
+
+    def _tri_comp_resolver(text: str) -> str:
+        toks = text.split()
+        out = [tri_map[tok] for tok in toks]
+        if text == tri_full:
+            out[10:14] = ["a|e", "i", "d|i", "s|i"]
+            return " ".join(out)
+        for idx in range(len(toks) - 2):
+            if toks[idx : idx + 3] == ["a0", "a1", "a2"]:
+                out[idx : idx + 3] = ["a|e", "i"]
+                break
+        return " ".join(out)
+
+    _install(_make_callable_backend(_tri_comp_resolver))
+    with pytest.raises(ValueError) as exc_info:
+        g2p_espeak.predict_span("fr", tri_words)
+    assert "window" in str(exc_info.value)
+
+    # 4. Long span with an uncorroborated contiguous context-changed run exceeding
+    #    the anchored window limit must be rejected explicitly.
+    unanchored_full = " ".join(base_words)
+    change_end = 5 + g2p_espeak._MAX_ANCHORED_WINDOW
+
+    def _unanchored_resolver(text: str) -> str:
+        toks = text.split()
+        out = [base_map[tok] for tok in toks]
+        if text == unanchored_full:
+            for idx in range(5, change_end + 1):
+                out[idx] = "l|e|z"
+        return " ".join(out)
+
+    _install(_make_callable_backend(_unanchored_resolver))
+    with pytest.raises(ValueError) as exc_info:
+        g2p_espeak.predict_span("fr", base_words)
+    assert "local context corroboration" in str(exc_info.value)
+    assert "mot5" in str(exc_info.value)
+
+    # 5. Shift masked behind repeated identical isolated pronunciations expands the
+    #    boundary anchor past the repeat block and rejects explicitly.
+    repeat_words = ["a0", "a1"] + ["et"] * (n - 3) + ["dix"]
+    repeat_full = " ".join(repeat_words)
+    repeat_map = {"a0": "a", "a1": "i", "et": "e", "dix": "d|i|s"}
+
+    def _repeat_shift_resolver(text: str) -> str:
+        if text == repeat_full:
+            return " ".join(["a|i", "e"] + ["e"] * (n - 3) + ["d|i|s"])
+        return " ".join(repeat_map[tok] for tok in text.split())
+
+    _install(_make_callable_backend(_repeat_shift_resolver))
+    with pytest.raises(ValueError) as exc_info:
+        g2p_espeak.predict_span("fr", repeat_words)
+    assert "local context corroboration" in str(exc_info.value)
+    assert "a0" in str(exc_info.value)
+
+    # 6. Oversized (>16) context-changed window corroborated by immediate local
+    #    context succeeds in bounded linear tokens; a 3-word merge inside one fails.
+    changed_slice = set(base_words[1 : change_end + 1])
+
+    def _corroborated_oversized_resolver(text: str) -> str:
+        toks = text.split()
+        return " ".join(
+            "l|e|z" if idx > 0 and tok in changed_slice else base_map[tok]
+            for idx, tok in enumerate(toks)
+        )
+
+    oversized_backend = _make_callable_backend(_corroborated_oversized_resolver)
+    _install(oversized_backend)
+    oversized_out = g2p_espeak.predict_span("fr", base_words)
+    assert len(oversized_out) == n
+    assert oversized_out[0] == tuple(base_map[base_words[0]].split("|"))
+    assert all(
+        oversized_out[idx] == ("l", "e", "z") for idx in range(1, change_end + 1)
+    )
+    oversized_tokens = sum(
+        len(text.split()) for batch in oversized_backend.calls for text in batch
+    )
+    assert oversized_tokens < 7 * n
+
+    def _oversized_tri_merge_resolver(text: str) -> str:
+        toks = text.split()
+        out = [
+            "l|e|z" if idx > 0 and tok in changed_slice else base_map[tok]
+            for idx, tok in enumerate(toks)
+        ]
+        if text == unanchored_full:
+            out[8:11] = ["l|e|z", "l|e"]
+            out[15:16] = ["l|e", "z"]
+            return " ".join(out)
+        for idx in range(len(toks) - 2):
+            if toks[idx : idx + 3] == base_words[8:11]:
+                out[idx : idx + 3] = ["l|e|z", "l|e"]
+                break
+        return " ".join(out)
+
+    _install(_make_callable_backend(_oversized_tri_merge_resolver))
+    with pytest.raises(ValueError) as exc_info:
+        g2p_espeak.predict_span("fr", base_words)
+    assert "window triplet" in str(exc_info.value)
+
+
+def test_predict_span_oversized_changed_window_spanish_regression(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spanish_words = (
+        "la banda de Diego grababa diversos discos de boleros de diferentes "
+        "décadas de buena gana durante varios días de verano en el estudio "
+        "del barrio donde habían grabado también los mejores artistas de la "
+        "ciudad"
+    ).split()
+    assert len(spanish_words) == 35
+    assert len(spanish_words) > g2p_espeak._MAX_FULL_PREFIX_SPAN
+
+    try:
+        g2p_espeak._load_espeak_dependencies()
+    except (ImportError, RuntimeError, OSError) as exc:
+        pytest.skip(f"eSpeak NG unavailable: {exc}")
+
+    prons = g2p_espeak.predict_span("es", spanish_words)
+    assert len(prons) == len(spanish_words)
+    assert all(isinstance(phones, tuple) and phones for phones in prons)
+    assert prons[1] == g2p_espeak.predict_span("es", ["la", "banda", "de"])[1]
+    assert prons[1] != g2p_espeak.predict_span("es", ["banda"])[0]
+
+    real_phonemize = g2p_espeak._phonemize_with_espeak
+
+    def _corrupted_full_span(
+        spec: Any,
+        texts: list[str],
+        *args: Any,
+        **kwargs: Any,
+    ) -> list[str]:
+        outputs = list(real_phonemize(spec, texts, *args, **kwargs))
+        for idx, text in enumerate(texts):
+            if len(text.split()) == len(spanish_words):
+                parts = [
+                    part
+                    for part in outputs[idx].split(g2p_espeak._WORD_SEPARATOR)
+                    if part
+                ]
+                assert len(parts) == len(spanish_words)
+                parts[5], parts[6] = parts[6], parts[5]
+                outputs[idx] = g2p_espeak._WORD_SEPARATOR.join(parts)
+        return outputs
+
+    monkeypatch.setattr(g2p_espeak, "_phonemize_with_espeak", _corrupted_full_span)
+    with pytest.raises(ValueError) as exc_info:
+        g2p_espeak.predict_span("es", spanish_words)
+    assert "local context corroboration" in str(exc_info.value)
+    assert "diversos" in str(exc_info.value)
 
 
 @pytest.mark.parametrize("bad_return", ["b|ɔ̃|ʒ|u|ʁ m|ɔ̃|d", [], ["a", "b"]])
@@ -1086,6 +1604,21 @@ def test_live_espeak_wrapper_capabilities_and_predict_span() -> None:
     assert "'fr'" in mismatch_msg
     assert "bonjour" in mismatch_msg
     assert "monde" in mismatch_msg
+
+    # Live compensated regression: "parce que" merges while "123" expands -> 3 groups
+    # for 3 words, which must be rejected instead of silently shifting ownership.
+    with pytest.raises(ValueError) as comp_exc_info:
+        g2p_espeak.predict_span("fr", ["parce", "que", "123"])
+    comp_msg = str(comp_exc_info.value)
+    assert "'fr'" in comp_msg
+    assert "['parce', 'que', '123']" in comp_msg
+
+    # Single-group numeric tokens remain accepted (no blanket digit rejection).
+    fr_digit_out = g2p_espeak.predict_span("fr", ["bonjour", "3"])
+    assert len(fr_digit_out) == 2
+    for phones in fr_digit_out:
+        assert len(phones) > 0
+        assert set(phones).issubset(g2p_espeak.MODEL_PHONES["fr"])
 
     # Verify live calls did not leak global environment or wrapper state.
     assert os.environ.get("ESPEAK_DATA_PATH") == prev_env

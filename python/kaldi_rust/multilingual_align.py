@@ -108,8 +108,6 @@ def resolve_resources(words, models, dictionaries, *, g2p_config=None):
             if not model.exists():
                 raise ValueError(f'[{lang}] acoustic model not found: {model}')
         resolved_models[lang] = model
-        if lang in config.mfa_models and not config.mfa_models[lang].exists():
-            raise ValueError(f'[{lang}] G2P model not found: {config.mfa_models[lang]}')
         if lang not in needs_dictionary:
             continue
         dictionary = dictionaries.get(lang)
@@ -229,8 +227,9 @@ def main(argv=None):
                         help='override the dictionary for this tag')
     parser.add_argument('--g2p', action='append', default=[], metavar='LANG=PATH',
                         help='override the installed MFA G2P model for missing words in this tag')
-    parser.add_argument('--g2p-engine', action='append', default=[], metavar='ENGINE|LANG=ENGINE',
-                        help='G2P engine globally (NAME) or per tag (LANG=NAME): mfa, espeak-ng, g2pk2, epitran')
+    parser.add_argument('--g2p-engine', action='append', default=[], metavar='ENGINE|LANG=ENGINE[,...]',
+                        help='G2P engine globally (NAME), per tag (LANG=NAME), or comma-separated list '
+                             '(repeatable; e.g. fr=espeak-ng,es=epitran,ko=g2pk2): mfa, espeak-ng, g2pk2, epitran')
     parser.add_argument('--g2p-voice', action='append', default=[], metavar='LANG=VOICE',
                         help='override the external G2P voice or language/script code for this tag')
     args = parser.parse_args(argv)

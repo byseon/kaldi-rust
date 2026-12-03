@@ -529,8 +529,9 @@ def main(argv=None):
                         help='additive English frame bias before acoustic scaling in joint alignment')
     parser.add_argument('--g2p', action='append', default=[], metavar='LANG=PATH',
                         help='override the installed MFA G2P model for missing words in this tag')
-    parser.add_argument('--g2p-engine', action='append', default=[], metavar='ENGINE|LANG=ENGINE',
-                        help='G2P engine globally (NAME) or per tag (LANG=NAME): mfa, espeak-ng, g2pk2, epitran')
+    parser.add_argument('--g2p-engine', action='append', default=[], metavar='ENGINE|LANG=ENGINE[,...]',
+                        help='G2P engine globally (NAME), per tag (LANG=NAME), or comma-separated list '
+                             '(repeatable; e.g. ko=g2pk2,en=mfa): mfa, espeak-ng, g2pk2, epitran')
     parser.add_argument('--g2p-voice', action='append', default=[], metavar='LANG=VOICE',
                         help='override the external G2P voice or language/script code for this tag')
     args = parser.parse_args(argv)

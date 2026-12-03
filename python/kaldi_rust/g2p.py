@@ -169,29 +169,39 @@ def parse_tag_paths(bindings):
 
 
 def parse_g2p_engines(specs):
-    """Parse repeatable --g2p-engine flags accepting NAME (global) or TAG=NAME (per tag)."""
+    """Parse --g2p-engine flags accepting NAME (global), TAG=NAME (per tag), or comma-separated lists."""
     default_engine = None
     overrides = {}
-    for spec in specs:
-        if '=' in spec:
-            tag, _, engine = spec.partition('=')
-            if not re.fullmatch(LANG, tag) or not engine:
-                raise ValueError(f'expected ENGINE or LANG=ENGINE, got {spec!r}')
-            if engine not in VALID_ENGINES:
-                raise ValueError(
-                    f'[{tag}] unsupported G2P engine {engine!r}; expected one of: {", ".join(VALID_ENGINES)}'
-                )
-            if tag in overrides:
-                raise ValueError(f'duplicate G2P engine binding for {tag}')
-            overrides[tag] = engine
-        else:
-            if not spec or spec not in VALID_ENGINES:
+    for raw_spec in specs:
+        for item in raw_spec.split(','):
+            spec = item.strip()
+            if not spec:
+                if ',' in raw_spec:
+                    raise ValueError(f'empty G2P engine item in {raw_spec!r}')
                 raise ValueError(
                     f'unsupported G2P engine {spec!r}; expected one of: {", ".join(VALID_ENGINES)}'
                 )
-            if default_engine is not None:
-                raise ValueError('duplicate default G2P engine')
-            default_engine = spec
+            if '=' in spec:
+                tag, _, engine = spec.partition('=')
+                tag = tag.strip()
+                engine = engine.strip()
+                if not re.fullmatch(LANG, tag) or not engine:
+                    raise ValueError(f'expected ENGINE or LANG=ENGINE, got {spec!r}')
+                if engine not in VALID_ENGINES:
+                    raise ValueError(
+                        f'[{tag}] unsupported G2P engine {engine!r}; expected one of: {", ".join(VALID_ENGINES)}'
+                    )
+                if tag in overrides:
+                    raise ValueError(f'duplicate G2P engine binding for {tag}')
+                overrides[tag] = engine
+            else:
+                if spec not in VALID_ENGINES:
+                    raise ValueError(
+                        f'unsupported G2P engine {spec!r}; expected one of: {", ".join(VALID_ENGINES)}'
+                    )
+                if default_engine is not None:
+                    raise ValueError('duplicate default G2P engine')
+                default_engine = spec
     return default_engine or DEFAULT_ENGINE, overrides
 
 

@@ -282,3 +282,74 @@ class G2PBatchTest(unittest.TestCase):
                     generate_oovs('ko', ['서사'], models=models, overrides={'ko': path})
                 archive.get_pretrained_path.assert_not_called()
                 generator.return_value.rewriter.assert_not_called()
+
+    def test_absent_g2p_override_allows_known_and_manual_words(self):
+        from functools import partial
+        from unittest.mock import Mock, patch
+        from kaldi_rust import codeswitch
+        from kaldi_rust.multilingual_align import G2PConfig, generate_oovs, resolve_resources
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / 'en.zip'
+            model.touch()
+            lexicon = root / 'en.dict'
+            lexicon.write_text('known\t0.6\tAA\n', encoding='utf8')
+            missing_g2p = root / 'missing_g2p.zip'
+            g2p_config = G2PConfig(mfa_models={'en': missing_g2p})
+
+            manual_words = [dict(lang='en', word='given', pronunciations=['AA'])]
+            resolved_models, resolved_dicts = resolve_resources(
+                manual_words, {'en': model}, {}, g2p_config=g2p_config)
+            self.assertEqual(resolved_models, {'en': model})
+            self.assertEqual(resolved_dicts, {})
+
+            known_and_manual = [dict(lang='en', word='known'), *manual_words]
+            resolved_models, resolved_dicts = resolve_resources(
+                known_and_manual, {'en': model}, {'en': lexicon}, g2p_config=g2p_config)
+            self.assertEqual(resolved_models, {'en': model})
+            self.assertEqual(resolved_dicts, {'en': lexicon})
+
+            generate = Mock(wraps=partial(
+                generate_oovs, models=resolved_models, overrides=dict(g2p_config.mfa_models)))
+            with patch.object(codeswitch, 'LanguageModel'):
+                with codeswitch.alignment_session(
+                        manual_words, resolved_models, {}, generate_oovs=generate):
+                    pass
+                with codeswitch.alignment_session(
+                        known_and_manual, resolved_models, resolved_dicts, generate_oovs=generate) as align:
+                    self.assertEqual(align.keywords['entries']['en']['known'], {('AA',): 0.6})
+            generate.assert_not_called()
+
+    def test_absent_g2p_override_still_fails_on_actual_oov(self):
+        import importlib.util
+        from functools import partial
+        from unittest.mock import patch
+        if not importlib.util.find_spec('montreal_forced_aligner'):
+            self.skipTest('requires MFA runtime')
+        from kaldi_rust import codeswitch
+        from kaldi_rust.multilingual_align import G2PConfig, generate_oovs, resolve_resources
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / 'en.zip'
+            model.touch()
+            lexicon = root / 'en.dict'
+            lexicon.write_text('known\t0.6\tAA\n', encoding='utf8')
+            missing_g2p = root / 'missing_g2p.zip'
+            g2p_config = G2PConfig(mfa_models={'en': missing_g2p})
+
+            oov_words = [dict(lang='en', word='known'), dict(lang='en', word='unseen')]
+            resolved_models, resolved_dicts = resolve_resources(
+                oov_words, {'en': model}, {'en': lexicon}, g2p_config=g2p_config)
+            self.assertEqual(resolved_models, {'en': model})
+            self.assertEqual(resolved_dicts, {'en': lexicon})
+
+            with patch.object(codeswitch, 'LanguageModel'):
+                with self.assertRaisesRegex(ValueError, r'missing_g2p\.zip'):
+                    with codeswitch.alignment_session(
+                            oov_words, resolved_models, resolved_dicts,
+                            generate_oovs=partial(
+                                generate_oovs, models=resolved_models,
+                                overrides=dict(g2p_config.mfa_models))):
+                        pass

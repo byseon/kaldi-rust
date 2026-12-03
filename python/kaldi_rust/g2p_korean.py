@@ -533,24 +533,27 @@ def _onset_to_phone(
     raise AssertionError(f"Unexpected Hangul onset jamo: {onset!r}")
 
 
-def _convert_syllable_run(
+def _convert_syllable_run_with_owners(
     syllables: list[list[str]],
+    owners: list[int],
     *,
+    words: list[str],
     lang: str,
-    word: str,
     voice: str,
-) -> list[str]:
+) -> list[tuple[str, ...]]:
     _apply_post_g2pk2_boundary_rules(syllables)
 
-    phones: list[str] = []
+    grouped_phones: list[list[str]] = [[] for _ in words]
+    last_phone: str | None = None
     for idx, (onset, vowel, coda) in enumerate(syllables):
-        voiced = bool(phones) and phones[-1] in _VOICED_SONORANTS
+        voiced = last_phone is not None and last_phone in _VOICED_SONORANTS
         prev_is_lateral_coda = (
             idx > 0
             and bool(syllables[idx - 1][2])
             and _CODA_PHONE[syllables[idx - 1][2]] == "\u026d"
         )
 
+        syllable_phones: list[str] = []
         onset_phone = _onset_to_phone(
             onset,
             vowel,
@@ -558,9 +561,9 @@ def _convert_syllable_run(
             prev_is_lateral_coda=prev_is_lateral_coda,
         )
         if onset_phone is not None:
-            phones.append(onset_phone)
+            syllable_phones.append(onset_phone)
 
-        phones.extend(_VOWEL_PHONES[vowel])
+        syllable_phones.extend(_VOWEL_PHONES[vowel])
 
         if coda:
             coda_phone = _CODA_PHONE[coda]
@@ -571,15 +574,40 @@ def _convert_syllable_run(
                 and syllables[idx + 1][1] in _PALATAL_VOWELS
             ):
                 coda_phone = "\u028e"
-            phones.append(coda_phone)
+            syllable_phones.append(coda_phone)
 
-    for phone in phones:
-        if phone not in KOREAN_MFA_PHONES:
-            raise ValueError(
-                f"Generated phone {phone!r} is not in the Korean MFA phone inventory "
-                f"for word {word!r} (tag={lang!r}, voice={voice!r})."
-            )
-    return phones
+        owner_idx = owners[idx]
+        owner_word = words[owner_idx]
+        for phone in syllable_phones:
+            if phone not in KOREAN_MFA_PHONES:
+                raise ValueError(
+                    f"Generated phone {phone!r} is not in the Korean MFA phone inventory "
+                    f"for word {owner_word!r} (tag={lang!r}, voice={voice!r})."
+                )
+        grouped_phones[owner_idx].extend(syllable_phones)
+        if syllable_phones:
+            last_phone = syllable_phones[-1]
+
+    return [tuple(phones) for phones in grouped_phones]
+
+
+def _convert_syllable_run(
+    syllables: list[list[str]],
+    *,
+    lang: str,
+    word: str,
+    voice: str,
+) -> list[str]:
+    if not syllables:
+        return []
+    (phones,) = _convert_syllable_run_with_owners(
+        syllables,
+        [0] * len(syllables),
+        words=[word],
+        lang=lang,
+        voice=voice,
+    )
+    return list(phones)
 
 
 def hangul_to_phones(
@@ -724,6 +752,50 @@ def _split_span_output(
     return groups
 
 
+def _hangul_span_to_phones(
+    spoken_words: list[str],
+    *,
+    words: list[str],
+    lang: str,
+    voice: str,
+) -> list[tuple[str, ...]]:
+    syllables: list[list[str]] = []
+    owners: list[int] = []
+
+    for token_idx, (word, spoken_word) in enumerate(zip(words, spoken_words)):
+        normalized = unicodedata.normalize("NFC", spoken_word)
+        token_start = len(syllables)
+        for ch in normalized:
+            decomposed = _decompose_hangul_syllable(ch)
+            if decomposed is None:
+                raise ValueError(
+                    f"Unsupported symbol {ch!r} (U+{ord(ch):04X}) in Korean G2P output "
+                    f"{spoken_word!r} for word {word!r} (tag={lang!r}, voice={voice!r})."
+                )
+            syllables.append(decomposed)
+            owners.append(token_idx)
+        if len(syllables) == token_start:
+            raise ValueError(
+                f"Korean G2P produced no convertible Hangul syllables for word "
+                f"{word!r} (tag={lang!r}, voice={voice!r}, output={spoken_word!r})."
+            )
+
+    grouped_phones = _convert_syllable_run_with_owners(
+        syllables,
+        owners,
+        words=words,
+        lang=lang,
+        voice=voice,
+    )
+    for word, spoken_word, phones in zip(words, spoken_words, grouped_phones):
+        if not phones:
+            raise ValueError(
+                f"Korean G2P produced no convertible Hangul syllables for word "
+                f"{word!r} (tag={lang!r}, voice={voice!r}, output={spoken_word!r})."
+            )
+    return grouped_phones
+
+
 def predict_span(
     lang: str,
     words: Iterable[str],
@@ -731,9 +803,9 @@ def predict_span(
 ) -> list[tuple[str, ...]]:
     """Predict ``korean_mfa`` pronunciations for one contiguous Korean span.
 
-    Calls ``g2pk2.G2p`` once on the space-joined span so cross-word and
-    contextual phonology is preserved, then maps each spoken Hangul token
-    through :func:`hangul_to_phones` in input order.
+    Calls ``g2pk2.G2p`` once on the space-joined span and maps the resulting
+    adjacent Hangul syllables in one continuous phonological run while
+    preserving per-word phone ownership in input order.
     """
     resolved_voice = resolve_voice(lang, voice)
     word_list = _validate_span_words(words, lang=lang, voice=resolved_voice)
@@ -756,12 +828,9 @@ def predict_span(
         lang=lang,
         voice=resolved_voice,
     )
-    return [
-        hangul_to_phones(
-            spoken_word,
-            lang=lang,
-            word=word,
-            voice=resolved_voice,
-        )
-        for word, spoken_word in zip(word_list, spoken_words)
-    ]
+    return _hangul_span_to_phones(
+        spoken_words,
+        words=word_list,
+        lang=lang,
+        voice=resolved_voice,
+    )
