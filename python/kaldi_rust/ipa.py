@@ -1,13 +1,17 @@
-"""Model-specific phone-to-IPA mapping for stock MFA acoustic models.
+"""Model-specific phone-to-IPA mapping for supported acoustic model inventories.
 
-Supports only the four exact stock model identifiers:
+Supported inventory identifiers:
 - ``english_us_arpa`` (MFA english_us_arpa v3 / CMUdict 69-phone ARPABET inventory)
 - ``french_mfa`` (43 speech phones)
 - ``spanish_mfa`` (44 speech phones)
 - ``korean_mfa`` (108 speech phones)
+- ``it_vxc_acoustic17`` (VoxCommunis v17, 60 speech phones)
+- ``japanese_mfa`` (MFA v3.0.0, 83 speech phones)
+- ``mandarin_mfa`` (MFA v3.0.0, 142 speech phones)
 
 Conventions:
-- No inference from language tags (e.g., ``"en"``, ``"fr"``, ``"es"``, ``"ko"``).
+- No inference from language tags (e.g., ``"en"``, ``"fr"``, ``"es"``, ``"ko"``,
+  ``"ja"``, ``"zh"``).
 - Silent, control, and unknown symbols (including ``<eps>``, ``sil``, ``spn``) return ``None``
   so callers keep raw phone values intact.
 - English stressed vowels prepend IPA primary (``ˈ``, U+02C8) or secondary (``ˌ``, U+02CC)
@@ -61,6 +65,16 @@ _ENGLISH_VOWEL_BASES: dict[str, tuple[str, str]] = {
     "UH": ("ʊ", "ʊ"),
     "UW": ("u", "u"),
 }
+
+# Verified VoxCommunis v17 Italian speech phones (excluding <eps>, sil, spn).
+_IT_VXC_ACOUSTIC17_PHONES: tuple[str, ...] = (
+    "a", "aː", "b", "bv", "bː", "d", "dz", "dzː", "dʒ", "dʒː", "dː",
+    "e", "eː", "f", "fː", "i", "iː", "j", "k", "kː", "l", "lː",
+    "m", "mː", "n", "nː", "o", "oː", "p", "pː", "r", "rː", "s", "sː",
+    "t", "ts", "tsː", "tz", "tʃ", "tʃː", "tː", "u", "uː", "v", "vː",
+    "w", "z", "ŋ", "ɔ", "ɛ", "ɛː", "ɡ", "ɡː", "ɲ", "ɲː", "ʃ", "ʃː",
+    "ʎ", "ʎː", "ʒ",
+)
 
 _ENGLISH_CONSONANTS: dict[str, str] = {
     "B": "b",
@@ -122,6 +136,29 @@ _KOREAN_MFA_PHONES: tuple[str, ...] = (
     "β", "βʷ",
 )
 
+# Verified MFA v3.0.0 japanese_mfa (83) and mandarin_mfa (142) speech phone inventories.
+_JAPANESE_MFA_PHONES: tuple[str, ...] = tuple(
+    """
+    a aː b bʲ bʲː bː c cː d dz dzː dʑ dʑː dʲ dʲː dː e eː h hː i iː i̥ j k kː
+    m mʲ mʲː mː n nː o oː p pʲ pʲː pː s sː t ts tsː tɕ tɕː tʲ tʲː tː v vʲ w wː
+    z ç çː ŋ ɕ ɕː ɟ ɟː ɡ ɡː ɨ ɨː ɨ̥ ɯ ɯː ɯ̥ ɰ̃ ɲ ɲː ɴ ɴː ɸ ɸʲ ɸʲː ɸː
+    ɾ ɾʲ ɾʲː ɾː ʑ ʔ
+    """.split()
+)
+
+_MANDARIN_MFA_PHONES: tuple[str, ...] = tuple(
+    """
+    a aj aj˥ aj˥˩ aj˧ aj˧˥ aj˨˩˦ aj˩ aw aw˥ aw˥˩ aw˧ aw˧˥ aw˨˩˦ aw˩
+    a˥ a˥˩ a˧ a˧˥ a˨˩˦ a˩ e ej ej˥ ej˥˩ ej˧ ej˧˥ ej˨˩˦ ej˩ e˥ e˥˩ e˧ e˧˥ e˨˩˦ e˩
+    f i i˥ i˥˩ i˧ i˧˥ i˨˩˦ i˩ j k kʰ kʷ l m mʲ m̩ m̩˥ m̩˥˩ m̩˧ m̩˧˥ m̩˨˩˦
+    n n̩˥˩ n̩˧˥ n̩˨˩˦ o ow ow˥ ow˥˩ ow˧ ow˧˥ ow˨˩˦ ow˩ o˥ o˥˩ o˧ o˧˥ o˨˩˦ o˩
+    p pʰ pʲ pʷ s t ts tsʰ tɕ tɕʰ tɕʷ tʰ tʲ tʷ u u˥ u˥˩ u˧ u˧˥ u˨˩˦ u˩
+    w x xʷ y y˥ y˥˩ y˧ y˧˥ y˨˩˦ y˩ z̩ z̩˥ z̩˥˩ z̩˧ z̩˧˥ z̩˨˩˦ z̩˩
+    ŋ ŋ̍ ŋ̍˥˩ ŋ̍˧˥ ŋ̍˨˩˦ ɕ ɕʷ ə ə˥ ə˥˩ ə˧ ə˧˥ ə˨˩˦ ə˩ ɥ ɲ ɻ ʂ ʈʂ ʈʂʰ ʎ ʐ
+    ʐ̩ ʐ̩˥ ʐ̩˥˩ ʐ̩˧ ʐ̩˧˥ ʐ̩˨˩˦ ʐ̩˩ ʔ
+    """.split()
+)
+
 
 def _build_english_us_arpa_table() -> Mapping[str, str]:
     table: dict[str, str] = {
@@ -149,10 +186,13 @@ ENGLISH_US_ARPA_TO_IPA: Mapping[str, str] = _build_english_us_arpa_table()
 
 MODEL_IPA_TABLES: Mapping[str, Mapping[str, str]] = MappingProxyType(
     {
+        "it_vxc_acoustic17": _build_identity_ipa_table(_IT_VXC_ACOUSTIC17_PHONES),
         "english_us_arpa": ENGLISH_US_ARPA_TO_IPA,
         "french_mfa": _build_identity_ipa_table(_FRENCH_MFA_PHONES),
         "spanish_mfa": _build_identity_ipa_table(_SPANISH_MFA_PHONES),
         "korean_mfa": _build_identity_ipa_table(_KOREAN_MFA_PHONES),
+        "japanese_mfa": _build_identity_ipa_table(_JAPANESE_MFA_PHONES),
+        "mandarin_mfa": _build_identity_ipa_table(_MANDARIN_MFA_PHONES),
     }
 )
 
@@ -166,11 +206,19 @@ _STOCK_MODELS_BY_INVENTORY: Mapping[frozenset[str], str] = MappingProxyType(
 )
 
 
+def _is_disambiguation_symbol(symbol: str) -> bool:
+    if not symbol.startswith("#"):
+        return False
+    digits = symbol[1:]
+    return bool(digits) and digits.isascii() and digits.isdigit()
+
+
 def resolve_phone_model(symbols: Iterable[str] | None) -> str | None:
     """Resolve a canonical stock model ID from an acoustic model's symbol inventory.
 
     Compares the exact NFC-normalized set of non-control speech symbols (excluding
-    ``CONTROL_PHONES``) against the four stock tables in ``MODEL_IPA_TABLES``.
+    ``CONTROL_PHONES`` and Kaldi disambiguation symbols matching ASCII ``#`` plus
+    one or more ASCII digits) against the supported tables in ``MODEL_IPA_TABLES``.
     Returns the canonical model ID on an exact match, or ``None`` otherwise.
     """
     if symbols is None or isinstance(symbols, (str, bytes, bytearray)):
@@ -183,7 +231,7 @@ def resolve_phone_model(symbols: Iterable[str] | None) -> str | None:
     for symbol in iterator:
         if not isinstance(symbol, str):
             return None
-        if symbol in CONTROL_PHONES:
+        if symbol in CONTROL_PHONES or _is_disambiguation_symbol(symbol):
             continue
         normalized = unicodedata.normalize("NFC", symbol)
         if normalized not in CONTROL_PHONES:
@@ -194,7 +242,7 @@ def resolve_phone_model(symbols: Iterable[str] | None) -> str | None:
 def phone_to_ipa(model_name: str | None, phone: str) -> str | None:
     """Return NFC IPA display text for a verified stock model phone, or ``None``.
 
-    Only the four exact stock model identifiers in ``STOCK_MODELS`` are accepted.
+    Only the supported model identifiers in ``STOCK_MODELS`` are accepted.
     Silent, control, and unknown phones return ``None`` without altering the caller's
     raw phone label.
     """

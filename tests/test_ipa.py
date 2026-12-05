@@ -10,7 +10,109 @@ from kaldi_rust.ipa import (
     MODEL_IPA_TABLES,
     STOCK_MODELS,
     phone_to_ipa,
+    resolve_phone_model,
 )
+
+
+def test_it_vxc_acoustic17_inventory_compounds_and_isolation() -> None:
+    from kaldi_rust.ipa import resolve_phone_model
+
+    expected_phones: tuple[str, ...] = (
+        "a", "aː", "b", "bv", "bː", "d", "dz", "dzː", "dʒ", "dʒː", "dː",
+        "e", "eː", "f", "fː", "i", "iː", "j", "k", "kː", "l", "lː",
+        "m", "mː", "n", "nː", "o", "oː", "p", "pː", "r", "rː", "s", "sː",
+        "t", "ts", "tsː", "tz", "tʃ", "tʃː", "tː", "u", "uː", "v", "vː",
+        "w", "z", "ŋ", "ɔ", "ɛ", "ɛː", "ɡ", "ɡː", "ɲ", "ɲː", "ʃ", "ʃː",
+        "ʎ", "ʎː", "ʒ",
+    )
+    assert len(expected_phones) == 60
+    assert "it_vxc_acoustic17" in STOCK_MODELS
+    table = MODEL_IPA_TABLES["it_vxc_acoustic17"]
+    assert len(table) == 60
+    assert set(table) == set(expected_phones)
+
+    for phone in expected_phones:
+        result = phone_to_ipa("it_vxc_acoustic17", phone)
+        assert result == phone
+        assert result is not None and unicodedata.is_normalized("NFC", result)
+
+    for compound in ("bv", "tz", "dz", "dzː", "dʒ", "dʒː", "ts", "tsː", "tʃ", "tʃː"):
+        assert phone_to_ipa("it_vxc_acoustic17", compound) == compound
+
+    for long_phone in (
+        "aː", "bː", "dː", "eː", "fː", "iː", "kː", "lː", "mː", "nː",
+        "oː", "pː", "rː", "sː", "tː", "uː", "vː", "ɛː", "ɡː", "ɲː",
+        "ʃː", "ʎː",
+    ):
+        assert phone_to_ipa("it_vxc_acoustic17", long_phone) == long_phone
+
+    assert resolve_phone_model(expected_phones) == "it_vxc_acoustic17"
+    assert (
+        resolve_phone_model(("<eps>", "sil", "spn", *expected_phones))
+        == "it_vxc_acoustic17"
+    )
+    assert resolve_phone_model(expected_phones[:-1]) is None
+    assert resolve_phone_model((*expected_phones, "ʁ")) is None
+
+    for symbol in ("<eps>", "sil", "spn", "", "AA1", "g", "ɔː", "ʁ", "θ", "tɕ", "BOGUS"):
+        assert phone_to_ipa("it_vxc_acoustic17", symbol) is None
+
+    assert "italian_cv" not in MODEL_IPA_TABLES
+    assert "italian_cv" not in STOCK_MODELS
+    for unknown_model in (
+        "italian_cv",
+        "it",
+        "it-IT",
+        "italian",
+        "italian_mfa",
+        "IT_VXC_ACOUSTIC17",
+    ):
+        for phone in ("a", "aː", "bv", "tz", "tʃː", "ɡ"):
+            assert phone_to_ipa(unknown_model, phone) is None
+
+
+def test_resolve_phone_model_ignores_kaldi_disambiguation_symbols() -> None:
+    from kaldi_rust.ipa import CONTROL_PHONES, MODEL_IPA_TABLES, phone_to_ipa
+
+    it_phones = list(MODEL_IPA_TABLES["it_vxc_acoustic17"])
+    disambig = [f"#{idx}" for idx in range(7)]
+    assert (
+        resolve_phone_model([*CONTROL_PHONES, *it_phones, *disambig])
+        == "it_vxc_acoustic17"
+    )
+
+    for model_name, table in MODEL_IPA_TABLES.items():
+        assert (
+            resolve_phone_model([*CONTROL_PHONES, *table, "#0", "#6", "#12"])
+            == model_name
+        )
+        for sym in (*disambig, "#12"):
+            assert phone_to_ipa(model_name, sym) is None
+
+    assert resolve_phone_model([*CONTROL_PHONES, *disambig]) is None
+    assert (
+        resolve_phone_model([*CONTROL_PHONES, *it_phones, *disambig, "extra_phone"])
+        is None
+    )
+    assert resolve_phone_model([*CONTROL_PHONES, *it_phones[:-1], *disambig]) is None
+
+    invalid_symbols = (
+        "#",
+        "#abc",
+        "#0a",
+        "#1_2",
+        "#1 ",
+        "#1\n",
+        " #1",
+        "##1",
+        "#\u0660",
+        "#\uff10",
+        "#\u00b2",
+        "#1\uff10",
+        "\uff030",
+    )
+    for bad in invalid_symbols:
+        assert resolve_phone_model([*CONTROL_PHONES, *it_phones, bad]) is None
 
 
 def test_english_us_arpa_all_69_entries() -> None:
@@ -113,7 +215,15 @@ def test_english_us_arpa_stress_contrasts_and_unknowns() -> None:
 
 def test_silent_control_and_empty_symbols_return_none() -> None:
     assert STOCK_MODELS == frozenset(
-        {"english_us_arpa", "french_mfa", "spanish_mfa", "korean_mfa"}
+        {
+            "it_vxc_acoustic17",
+            "english_us_arpa",
+            "french_mfa",
+            "spanish_mfa",
+            "korean_mfa",
+            "japanese_mfa",
+            "mandarin_mfa",
+        }
     )
     for model_name in STOCK_MODELS:
         for symbol in ("<eps>", "sil", "spn", "SIL", "SPN", "nsn", "<unk>", "", " "):
@@ -126,14 +236,20 @@ def test_exact_stock_model_identifiers_reject_language_tags_and_variants() -> No
         "fr",
         "es",
         "ko",
+        "ja",
+        "zh",
         "en-US",
         "fr-FR",
         "es-ES",
         "ko-KR",
+        "ja-JP",
+        "zh-CN",
         "english",
         "french",
         "spanish",
         "korean",
+        "japanese",
+        "mandarin",
         "english_mfa",
         "english_us_mfa",
         "english_us_arpa_v3",
@@ -142,11 +258,15 @@ def test_exact_stock_model_identifiers_reject_language_tags_and_variants() -> No
         "french_cv",
         "spanish_spain_mfa",
         "korean_mfa_v3",
+        "japanese_mfa_v3",
+        "japanese_mfa.zip",
+        "mandarin_mfa_v3",
+        "mandarin_china_mfa",
         "german_mfa",
         "",
     )
     for model_name in unknown_models:
-        for phone in ("AA1", "a", "ʁ", "tɕ"):
+        for phone in ("AA1", "a", "ʁ", "tɕ", "ɯ̥", "aj˨˩˦"):
             assert phone_to_ipa(model_name, phone) is None
 
 
@@ -216,11 +336,72 @@ def test_korean_mfa_inventory_diacritics_and_isolation() -> None:
         assert phone_to_ipa("korean_mfa", foreign) is None
 
 
+def test_japanese_mfa_inventory_length_devoicing_and_isolation() -> None:
+    assert len(MODEL_IPA_TABLES["japanese_mfa"]) == 83
+    for phone in (
+        "aː", "bʲː", "dz", "dzː", "dʑ", "dʑː", "i̥", "kː", "mʲː",
+        "ts", "tsː", "tɕ", "tɕː", "vʲ", "ç", "çː", "ɡː", "ɨ̥",
+        "ɯː", "ɯ̥", "ɰ̃", "ɴː", "ɸʲː", "ɾʲː", "ʑ", "ʔ",
+    ):
+        result = phone_to_ipa("japanese_mfa", phone)
+        assert result == phone
+        assert result is not None and unicodedata.is_normalized("NFC", result)
+
+    # NFD c-cedilla normalizes to NFC; modifier letters stay intact (NFC, not NFKC).
+    assert phone_to_ipa("japanese_mfa", "c\u0327") == "ç"
+    assert phone_to_ipa("japanese_mfa", "c\u0327ː") == "çː"
+    assert phone_to_ipa("japanese_mfa", "ɾʲː") == "ɾʲː"
+
+    for foreign in ("AA1", "u", "f", "l", "r", "g", "tʃ", "kʰ", "a˥", "BOGUS"):
+        assert phone_to_ipa("japanese_mfa", foreign) is None
+
+
+def test_mandarin_mfa_inventory_tones_diphthongs_and_isolation() -> None:
+    assert len(MODEL_IPA_TABLES["mandarin_mfa"]) == 142
+    for phone in (
+        "a", "a˥", "a˥˩", "a˧", "a˧˥", "a˨˩˦", "a˩",
+        "aj", "aj˥", "aj˥˩", "aj˧", "aj˧˥", "aj˨˩˦", "aj˩",
+        "aw˨˩˦", "ej˧˥", "ow˥˩", "i˨˩˦", "u˥", "y˧˥", "ə˩",
+        "m̩", "m̩˧˥", "m̩˨˩˦", "n̩˥˩", "n̩˧˥", "n̩˨˩˦",
+        "z̩", "z̩˨˩˦", "ŋ", "ŋ̍", "ŋ̍˧˥", "ʐ̩", "ʐ̩˥˩",
+        "kʰ", "kʷ", "pʲ", "tsʰ", "tɕʰ", "tɕʷ", "ʈʂ", "ʈʂʰ", "ɕʷ", "ɻ", "ʔ",
+    ):
+        result = phone_to_ipa("mandarin_mfa", phone)
+        assert result == phone
+        assert result is not None and unicodedata.is_normalized("NFC", result)
+
+    for foreign in (
+        "AA1", "a1", "aː", "i̥", "m̩˩", "n̩", "n̩˥",
+        "z", "ŋ̍˥", "b", "d", "ɡ", "tʃ", "BOGUS",
+    ):
+        assert phone_to_ipa("mandarin_mfa", foreign) is None
+
+
 def test_all_table_entries_are_nfc_non_empty_and_round_trip() -> None:
+    assert {name: len(table) for name, table in MODEL_IPA_TABLES.items()} == {
+        "it_vxc_acoustic17": 60,
+        "english_us_arpa": 69,
+        "french_mfa": 43,
+        "spanish_mfa": 44,
+        "korean_mfa": 108,
+        "japanese_mfa": 83,
+        "mandarin_mfa": 142,
+    }
     for model_name, table in MODEL_IPA_TABLES.items():
         assert model_name in STOCK_MODELS
+        assert resolve_phone_model([*CONTROL_PHONES, *table]) == model_name
+        assert resolve_phone_model(list(table)[:-1]) is None
+        assert resolve_phone_model([*table, "BOGUS"]) is None
         for phone, expected in table.items():
             assert phone not in CONTROL_PHONES
             assert isinstance(expected, str) and len(expected) > 0
             assert unicodedata.is_normalized("NFC", expected)
             assert phone_to_ipa(model_name, phone) == expected
+
+    jp_nfd = [
+        "c\u0327" if p == "ç" else "c\u0327ː" if p == "çː" else p
+        for p in MODEL_IPA_TABLES["japanese_mfa"]
+    ]
+    assert resolve_phone_model(["<eps>", "sil", "spn", *jp_nfd]) == "japanese_mfa"
+    assert resolve_phone_model("japanese_mfa") is None
+    assert resolve_phone_model("mandarin_mfa") is None

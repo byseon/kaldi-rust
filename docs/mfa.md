@@ -305,6 +305,9 @@ The aligner matches the loaded speech phone inventory against the tables below a
 | `french_mfa` | Native IPA phone symbols emitted in Unicode NFC. |
 | `spanish_mfa` | Native IPA phone symbols emitted in Unicode NFC. |
 | `korean_mfa` | Native IPA phone symbols emitted in Unicode NFC. |
+| `japanese_mfa` | MFA v3 inventory with 83 phones, including vowel devoicing and mora length. |
+| `mandarin_mfa` | MFA v3 inventory with 142 phones. A vowel and its tone contour occupy one interval. The test used the Mainland Mandarin dictionary. |
+| `it_vxc_acoustic17` | VoxCommunis Italian inventory with 60 phones. Geminates and affricates retain the model's interval boundaries. |
 | Unrecognized inventory | JSON records a null inventory ID and null IPA labels. The source phone labels remain available. |
 
 - **JSON (`.json`):** Each word entry includes the matched inventory ID in `phone_model`, and each phone entry keeps its raw `phone` symbol alongside `ipa`. For unknown phones, special symbols (such as `<eps>`, `sil`, and `spn`), or unrecognized inventories, `ipa` is `null` while `phone` retains the raw symbol.
@@ -321,3 +324,40 @@ The aligner matches the loaded speech phone inventory against the tables below a
 | HiKE test row 20, “here is your change 감사합니다” | English dictionary, Korean g2pK2 | 5 | 24 |
 
 In a separate 27.96-second WAV constructed by joining the three FLEURS recordings, the single option `--g2p-engine fr=espeak-ng,es=epitran,ko=g2pk2` preserved all 65 word intervals and 281 phone intervals when IPA was enabled. These checks measure boundary preservation. [FLEURS](https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd) · [HiKE](https://huggingface.co/datasets/thetaone-ai/HiKE/tree/255609b24005e1fcce3f8b3a452260aaf2872cc9)
+
+### Italian, Mandarin Chinese and Japanese
+
+For Italian, download the matched [VoxCommunis acoustic archive](https://huggingface.co/datasets/pacscilab/VoxCommunis/resolve/9d46ab87ab1a20770637e388823545ce61848511/acoustic_models/it_vxc_acoustic17.zip) and [Italian pronunciation dictionary](https://huggingface.co/datasets/pacscilab/VoxCommunis/resolve/9d46ab87ab1a20770637e388823545ce61848511/lexicons/italian.dict). Keep both files together and pass their paths explicitly. The older MFA catalog archive `italian_cv` v2.0.0 lacks the `phones.txt` symbol table required by this aligner.
+
+```sh
+uv run kaldi-rust-multilingual-align italian.wav italian.txt italian.TextGrid \
+  --model it=it_vxc_acoustic17.zip --dict it=italian.dict --ipa
+```
+
+For Japanese and Mainland Mandarin, install the published models and dictionaries once in the same MFA environment.
+
+```sh
+uv run mfa model download acoustic japanese_mfa
+uv run mfa model download dictionary japanese_mfa
+uv run mfa model download acoustic mandarin_mfa
+uv run mfa model download dictionary mandarin_china_mfa
+uv run kaldi-rust-multilingual-align recording.wav words.txt output.json --ipa
+```
+
+The tagged text reader splits on whitespace. Supply the intended word boundaries in Chinese and Japanese, for example `[zh] 地球 上 [ja] 興味 を`. Word timestamps follow these supplied tokens. The tests below used the model dictionaries with every token present.
+
+| FLEURS dev recording | Words | Phones |
+| --- | ---: | ---: |
+| Italian `it_it/10165734210172752151.wav` | 15 | 74 |
+| Mandarin `cmn_hans_cn/10291819997967779677.wav` | 19 | 63 |
+| Japanese `ja_jp/10339149383603832153.wav` | 17 | 60 |
+
+The supplied tagged transcripts were:
+
+```text
+[it] nel giro di due ore sono esplose altre tre bombe nelle vicinanze degli edifici governativi
+[zh] 亚马逊 河 也 是 地球 上 最 宽 的 河流 有些 河 段 的 宽度 可 达 六 英里
+[ja] 興味 を そそら れる 村 を 三十 分 ほど 散策 する の は 価値 が あり ます
+```
+
+Each recording produced the same start and end frames with IPA enabled or disabled. The raw and IPA Praat tiers also matched interval by interval. A separate 45.54-second recording constructed by joining English, French, Spanish, Korean, Japanese and Mandarin speech preserved all 106 word intervals and 419 phone intervals. Adding the Italian segment to that file produced a frame-grid error. All seven models use a 10 ms frame shift, but the Italian model uses `snip_edges=true` and the other six use `false`, which places their first frame centers at different times. Italian was verified on its own recording. These comparisons measure preservation of timestamps when displaying IPA. [FLEURS recordings](https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd)
