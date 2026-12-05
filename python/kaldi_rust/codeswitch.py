@@ -257,6 +257,9 @@ def _snipped_row_indices(canonical_count, native_count, hop, window):
     return np.clip(nearest, 0, native_count - 1)
 
 
+_KALPY_SAMPLE_FREQUENCY = 16000
+
+
 def _acoustics(segment, graph, banks, *, retain_features):
     import numpy as np
     from kalpy.utterance import Utterance
@@ -266,9 +269,22 @@ def _acoustics(segment, graph, banks, *, retain_features):
 
     shifts = set()
     origins = {}
+    rates = {}
     for lang, bank in banks.items():
         opts = bank.archive.mfcc_options
         shifts.add(_positive_option(opts.get('frame_shift'), 'frame_shift'))
+        raw_rate = opts.get('sample_frequency')
+        if raw_rate is None:
+            rates[lang] = None
+        else:
+            rate = _positive_option(raw_rate, 'sample_frequency')
+            if rate != _KALPY_SAMPLE_FREQUENCY:
+                raise ValueError(
+                    f'model {lang!r} requests unsupported MFCC sample_frequency={raw_rate!r} Hz; '
+                    f'only {_KALPY_SAMPLE_FREQUENCY} Hz acoustic models are supported '
+                    f'(source WAV audio at any sample rate is resampled to {_KALPY_SAMPLE_FREQUENCY} Hz automatically)'
+                )
+            rates[lang] = rate
         snip = bool(opts['snip_edges'])
         raw_len = opts.get('frame_length') if snip else None
         origins[lang] = (snip, None if raw_len is None else _positive_option(raw_len, 'frame_length'))
@@ -278,29 +294,30 @@ def _acoustics(segment, graph, banks, *, retain_features):
     frame_shift = next(iter(shifts))
     homogeneous = len(set(origins.values())) == 1
 
-    hop = None
+    sample_freq = _KALPY_SAMPLE_FREQUENCY
+    hop = int(sample_freq * 0.001 * frame_shift)
+    if hop <= 0:
+        raise ValueError(f'frame_shift {frame_shift}ms truncates to zero samples at {sample_freq}Hz')
+    step_seconds = hop / sample_freq
+
     windows = {}
     if homogeneous:
-        step_seconds = frame_shift / 1000
         ordered = list(banks.items())
     else:
         if all(snip for snip, _ in origins.values()):
             raise ValueError('models must use the same frame shift and time origin')
-        rates = {_positive_option(b.archive.mfcc_options.get('sample_frequency'), 'sample_frequency')
-                 for b in banks.values()}
-        if len(rates) != 1:
-            raise ValueError('mixed snip_edges models must use the same extraction sample_frequency')
-        sample_freq = next(iter(rates))
-        hop = int(sample_freq * 0.001 * frame_shift)
-        if hop <= 0:
-            raise ValueError(f'frame_shift {frame_shift}ms truncates to zero samples at {sample_freq}Hz')
+        missing_rates = [lang for lang, rate in rates.items() if rate is None]
+        if missing_rates:
+            raise ValueError(
+                f'mixed snip_edges models must explicitly specify sample_frequency={sample_freq} Hz '
+                f'(missing for: {", ".join(missing_rates)})'
+            )
         for lang, (snip, frame_length) in origins.items():
             if snip:
                 window = int(sample_freq * 0.001 * _positive_option(frame_length, 'frame_length'))
                 if window <= 0:
                     raise ValueError(f'frame_length {frame_length}ms truncates to zero samples at {sample_freq}Hz')
                 windows[lang] = window
-        step_seconds = hop / sample_freq
         ordered = sorted(banks.items(), key=lambda item: origins[item[0]][0])
 
     raw = None

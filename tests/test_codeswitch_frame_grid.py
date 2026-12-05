@@ -14,16 +14,6 @@ class _Tracked(np.ndarray):
     pass
 
 
-class _NoRateDict(dict):
-    def __getitem__(self, key):
-        assert key != 'sample_frequency'
-        return super().__getitem__(key)
-
-    def get(self, key, default=None):
-        assert key != 'sample_frequency'
-        return super().get(key, default)
-
-
 class _FakeBank:
     def __init__(self, lang, rows, options, events, refs, alive_on_gen):
         self.lang = lang
@@ -48,7 +38,7 @@ class _FakeBank:
         return [[row[0] * 10.0 + pdf for pdf in pdfs] for row in features]
 
 
-def _run(monkeypatch, specs, *, retain_features=False):
+def _run(monkeypatch, specs, *, retain_features=False, events=None):
     kalpy = types.ModuleType('kalpy')
     kalpy.__path__ = []
     utterance = types.ModuleType('kalpy.utterance')
@@ -59,7 +49,8 @@ def _run(monkeypatch, specs, *, retain_features=False):
     monkeypatch.setitem(sys.modules, 'kalpy', kalpy)
     monkeypatch.setitem(sys.modules, 'kalpy.utterance', utterance)
 
-    events, refs, alive_on_gen = [], {}, []
+    events = [] if events is None else events
+    refs, alive_on_gen = {}, []
     banks = {}
     columns = {}
     for col, (lang, rows, options) in enumerate(specs):
@@ -134,42 +125,69 @@ def test_retain_features_matches_scored_rows(monkeypatch):
     assert refs['en']() is None
 
 
-def test_homogeneous_ignores_sample_rate_and_validates_lengths(monkeypatch):
+def test_homogeneous_missing_sample_rate_defaults_to_16k_and_validates_lengths(monkeypatch):
     unsnipped = [
-        ('ko', _rows(5), _NoRateDict(frame_shift=10, snip_edges=False, frame_length=25)),
-        ('es', _rows(5, 10.0), _NoRateDict(frame_shift=10, snip_edges=False, frame_length=20)),
+        ('ko', _rows(5), _opts(False, length=25, rate=None)),
+        ('es', _rows(5, 10.0), _opts(False, length=20, rate=None)),
     ]
     raw, step, features, _, events, _, _ = _run(monkeypatch, unsnipped, retain_features=True)
-    assert step == 0.01
+    assert step.hex() == (10 / 1000).hex()
     assert events == [('gen', 'ko'), ('score', 'ko'), ('gen', 'es'), ('score', 'es')]
     assert np.array_equal(features['es'][:, 0], [10, 11, 12, 13, 14])
     assert np.array_equal(raw[:, 0], [1, 11, 21, 31, 41])
 
     snipped = [
-        ('en', _rows(4), _NoRateDict(frame_shift=10, snip_edges=True, frame_length=25)),
-        ('fr', _rows(4, 20.0), _NoRateDict(frame_shift=10, snip_edges=True, frame_length=25)),
+        ('en', _rows(4), _opts(True, length=25, rate=None)),
+        ('fr', _rows(4, 20.0), _opts(True, length=25, rate=16000)),
     ]
     raw_s, step_s, features_s, _, _, _, _ = _run(monkeypatch, snipped)
-    assert step_s == 0.01
+    assert step_s.hex() == (10 / 1000).hex()
     assert features_s == {}
     assert np.array_equal(raw_s[:, 1], [202, 212, 222, 232])
 
     with pytest.raises(ValueError, match='same frame grid'):
         _run(monkeypatch, [
-            ('ko', _rows(5), _NoRateDict(frame_shift=10, snip_edges=False)),
-            ('es', _rows(4), _NoRateDict(frame_shift=10, snip_edges=False)),
+            ('ko', _rows(5), _opts(False, length=None, rate=None)),
+            ('es', _rows(4), _opts(False, length=None, rate=None)),
         ])
 
 
-def test_mixed_effective_clock_at_11025_hz(monkeypatch):
-    specs = [
-        ('ko', _rows(100), _opts(False, shift=10, rate=11025)),
-        ('en', _rows(98), _opts(True, shift=10, length=25, rate=11025)),
+def test_effective_clock_uses_integer_16k_hop_for_fractional_shift(monkeypatch):
+    # At 16000 Hz, 10.1 ms truncates to 161 samples (161/16000 = 0.0100625 s != 0.0101 s).
+    hom_specs = [
+        ('ko', _rows(5), _opts(False, shift=10.1, rate=None)),
+        ('es', _rows(5, 10.0), _opts(False, shift=10.1, rate=16000)),
     ]
-    _, step, _, banks, _, _, _ = _run(monkeypatch, specs)
-    assert step == pytest.approx(110 / 11025)
-    assert step != 0.01
+    _, hom_step, _, _, _, _, _ = _run(monkeypatch, hom_specs)
+    assert hom_step == 161 / 16000
+    assert hom_step != 10.1 / 1000
+
+    mixed_specs = [
+        ('ko', _rows(100), _opts(False, shift=10.1, rate=16000)),
+        ('en', _rows(98), _opts(True, shift=10.1, length=25, rate=16000)),
+    ]
+    _, mixed_step, _, banks, _, _, _ = _run(monkeypatch, mixed_specs)
+    assert mixed_step == 161 / 16000
+    assert mixed_step != 10.1 / 1000
     assert np.array_equal(banks['en'].scored_rows[0][:, 0], [0, *range(98), 97])
+
+
+@pytest.mark.parametrize(
+    'specs',
+    [
+        [('ko', _rows(5), _opts(False, rate=11025))],
+        [('ko', _rows(5), _opts(False, rate=11025)), ('es', _rows(5), _opts(False, rate=11025))],
+        [('en', _rows(4), _opts(True, rate=8000)), ('fr', _rows(4), _opts(True, rate=8000))],
+        [('ko', _rows(5), _opts(False, rate=None)), ('es', _rows(5), _opts(False, rate=22050))],
+        [('ko', _rows(100), _opts(False, rate=11025)), ('en', _rows(98), _opts(True, rate=11025))],
+        [('ko', _rows(6), _opts(False, rate=16000)), ('en', _rows(4), _opts(True, rate=8000))],
+    ],
+)
+def test_rejects_non_16k_model_sample_frequency_early(monkeypatch, specs):
+    events = []
+    with pytest.raises(ValueError, match=r'sample_frequency.*16000.*WAV.*resampled'):
+        _run(monkeypatch, specs, events=events)
+    assert events == []
 
 
 @pytest.mark.parametrize(
@@ -179,6 +197,9 @@ def test_mixed_effective_clock_at_11025_hz(monkeypatch):
         [('ko', _rows(6), _opts(False, shift=10)), ('en', _rows(6), _opts(False, shift=15))],
         [('ko', _rows(6), _opts(False, rate=16000)), ('en', _rows(4), _opts(True, rate=8000))],
         [('ko', _rows(6), _opts(False, rate=None)), ('en', _rows(4), _opts(True, rate=16000))],
+        [('ko', _rows(6), _opts(False, rate=None)), ('en', _rows(4), _opts(True, rate=None))],
+        [('ko', _rows(6), _opts(False, rate=0))],
+        [('ko', _rows(6), _opts(False, rate=True))],
         [('ko', _rows(6), _opts(False)), ('en', _rows(4), _opts(True, length=None))],
         [('en', _rows(4), _opts(True, length=25)), ('fr', _rows(4), _opts(True, length=20))],
         [('ko', _rows(0), _opts(False)), ('en', _rows(4), _opts(True))],
@@ -187,6 +208,7 @@ def test_mixed_effective_clock_at_11025_hz(monkeypatch):
         [('ko', _rows(6), _opts(False)), ('en', _rows(5), _opts(True))],
         [('ko', _rows(6), _opts(False)), ('es', _rows(5), _opts(False)), ('en', _rows(4), _opts(True))],
         [('ko', _rows(6), _opts(False)), ('en', _rows(4), _opts(True, length=20)), ('fr', _rows(5), _opts(True, length=20))],
+        [('ko', _rows(6), _opts(False, shift=0.05))],
         [('ko', _rows(6), _opts(False, shift=0.05)), ('en', _rows(4), _opts(True, shift=0.05))],
     ],
 )
