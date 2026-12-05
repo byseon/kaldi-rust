@@ -38,16 +38,22 @@ class _FakeBank:
         if symbols is not None:
             self.symbols = symbols
 
-    def candidate(self, phones, prob=1.0, silence=False):
-        return SimpleNamespace(phones=tuple(phones), ids=tuple(phones), prob=prob, silence=silence)
+    def candidate(self, phones, prior=1.0, silence=False):
+        return SimpleNamespace(phones=tuple(phones), ids=tuple(phones), prior=prior, silence=silence)
 
 
 class _FakeRaw:
+    def __init__(self, n_frames):
+        self._rows = [[] for _ in range(n_frames)]
+
     def tolist(self):
-        return []
+        return list(self._rows)
+
+    def __len__(self):
+        return len(self._rows)
 
     def __getitem__(self, item):
-        return self
+        return self._rows[item]
 
 
 class _FakeIntervalTier:
@@ -112,23 +118,23 @@ def _setup_fake_alignment(monkeypatch, words_spec, banks=None):
     labels = []
     # Leading inter-word silence
     labels.extend(
-        SimpleNamespace(word=None, lang=words[0]['lang'], candidate=0, context=(), position=0)
+        SimpleNamespace(word=None, lang=words[0]['lang'], candidate=0, context=(0, 0), position=0)
         for _ in range(2)
     )
     for word_idx, (_, lang, phones, _) in enumerate(words_spec):
         if word_idx > 0:
             labels.extend(
-                SimpleNamespace(word=None, lang=lang, candidate=0, context=(), position=0)
+                SimpleNamespace(word=None, lang=lang, candidate=0, context=(0, 0), position=0)
                 for _ in range(3)
             )
         for pos, _ in enumerate(phones):
             labels.extend(
-                SimpleNamespace(word=word_idx, lang=lang, candidate=0, context=(), position=pos)
+                SimpleNamespace(word=word_idx, lang=lang, candidate=0, context=(0, 0), position=pos)
                 for _ in range(2)
             )
     # Trailing inter-word silence
     labels.extend(
-        SimpleNamespace(word=None, lang=words[-1]['lang'], candidate=0, context=(), position=0)
+        SimpleNamespace(word=None, lang=words[-1]['lang'], candidate=0, context=(0, 0), position=0)
         for _ in range(2)
     )
 
@@ -157,21 +163,47 @@ def _setup_fake_alignment(monkeypatch, words_spec, banks=None):
 
     def _fake_joint_graph(rec_words, variants, silence_prons, rec_banks):
         hmms = {
-            (rec_words[idx]['lang'], variant.ids, ()): None
+            (rec_words[idx]['lang'], variant.ids, (0, 0)): None
             for idx, choices in enumerate(variants)
             for variant in choices
         }
         return SimpleNamespace(lines=['0 0'], pdf_columns=[], columns={}, labels=labels, hmms=hmms)
 
+    def _fake_acoustics(seg, graph, rec_banks, *, retain_features=True):
+        feats = {lang: [[0.0]] * len(labels) for lang in rec_banks} if retain_features else {}
+        return _FakeRaw(len(labels)), frame_shift, feats
+
+    def _fake_score_candidates(choices, hmms, cols, frames, *, candidate_weighting='uniform'):
+        return codeswitch.normalize_candidate_scores(
+            [
+                {'phones': list(choice.phones), 'prior': choice.prior, 'forward_log_score': -1.0}
+                for choice in choices
+            ],
+            len(frames),
+            candidate_weighting=candidate_weighting,
+        )
+
+    def _fake_score_phone(bank, variant, index, context, alternatives, features, *, columns=None, raw_frames=None):
+        names = list(dict.fromkeys([variant.phones[index], *(alternatives or ())]))
+        return codeswitch.normalize_candidate_scores(
+            [
+                {'phones': [name], 'prior': 1.0, 'forward_log_score': -1.0}
+                for name in names
+            ],
+            len(features),
+            candidate_weighting='uniform',
+        )
+
     monkeypatch.setattr(codeswitch, '_resolve_recording_variants', _fake_resolve)
     monkeypatch.setattr(codeswitch, 'JointGraph', _fake_joint_graph)
-    monkeypatch.setattr(codeswitch, '_acoustics', lambda seg, graph, b, retain_features=True: (_FakeRaw(), frame_shift, {}))
+    monkeypatch.setattr(codeswitch, '_acoustics', _fake_acoustics)
     monkeypatch.setattr(
         codeswitch,
         '_native',
         SimpleNamespace(viterbi_align=lambda *args, **kwargs: (list(range(1, len(labels) + 1)), -17.5)),
     )
-    monkeypatch.setattr(codeswitch, '_rank_candidates', lambda choices, hmms, cols, scores: [{'rank': 0, 'score': -1.0}])
+    monkeypatch.setattr(codeswitch, '_score_candidates', _fake_score_candidates)
+    monkeypatch.setattr(codeswitch, '_score_phone', _fake_score_phone)
     return words, banks
 
 
