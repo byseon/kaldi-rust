@@ -12,6 +12,17 @@ from typing import NamedTuple
 import tempfile
 
 from . import _native
+from .g2p import (
+    DICTIONARY_IDS,
+    G2PConfig,
+    build_g2p_config,
+    contiguous_external_spans,
+    generate_mfa_oovs,
+    parse_g2p_engines,
+    parse_g2p_voices,
+    parse_tag_paths,
+    predict_span_phones,
+)
 
 
 def _logadd(a, b):
@@ -93,7 +104,8 @@ class LanguageModel:
     def __init__(self, path, root):
         from montreal_forced_aligner.models import AcousticModel
 
-        self.archive = AcousticModel(Path(path), root_directory=root)
+        self.path = Path(path)
+        self.archive = AcousticModel(self.path, root_directory=root)
         self.archive.validate_directory()
         self.params = self.archive.parameters
         self.silence = self.params['optional_silence_phone']
@@ -262,68 +274,189 @@ def _score_phone(bank, variant, index, context, alternatives, features):
     return _rank_candidates(choices, hmms, {pdf: i for i, pdf in enumerate(pdfs)}, frames)
 
 
+_DEFAULT_G2P = object()
+
+
+def _resolve_dictionary_path(lang, model_path, dictionaries):
+    explicit = (dictionaries or {}).get(lang)
+    if explicit is not None:
+        return Path(explicit).resolve()
+    sibling = Path(model_path).with_suffix('.dict')
+    if sibling.is_file():
+        return sibling.resolve()
+    try:
+        from montreal_forced_aligner.models import DictionaryModel
+    except ImportError:
+        return sibling.resolve()
+    dictionary_id = DICTIONARY_IDS.get(sibling.stem, sibling.stem)
+    pretrained = DictionaryModel.get_pretrained_path(dictionary_id)
+    if pretrained is not None:
+        return Path(pretrained).resolve()
+    return sibling.resolve()
+
+
+
+
+def _missing_symbol(phones, exc):
+    missing = exc.__cause__.args[0] if isinstance(exc.__cause__, KeyError) and exc.__cause__.args else None
+    if isinstance(missing, str):
+        if missing in phones:
+            return missing
+        if missing.endswith(('_B', '_I', '_E', '_S')) and missing[:-2] in phones:
+            return missing[:-2]
+        return missing
+    return None
+
+
+def _validated_candidate(bank, phones, prior, *, lang, word, model_name, source):
+    try:
+        return bank.candidate(phones, prior)
+    except ValueError as exc:
+        symbol = _missing_symbol(phones, exc)
+        detail = f'symbol {symbol!r} not in model {model_name!r}' if symbol is not None else f'model {model_name!r}'
+        raise ValueError(
+            f'[{lang}] ({source}) word {word!r}: {detail} (phones={phones!r}; {exc})'
+        ) from exc
+
+
+def _resolve_recording_variants(words, banks, entries, entry_sources, g2p_config,
+                                model_paths, model_keys, span_cache):
+    variants = [None] * len(words)
+    sources = [None] * len(words)
+
+    for lang, start, end, ordered_words in contiguous_external_spans(words, g2p_config):
+        engine = g2p_config.engine_for(lang)
+        voice = g2p_config.voice_for(lang)
+        model_path = model_paths.get(lang)
+        model_name = model_path.name if model_path is not None else lang
+        model_key = model_keys.get(lang, id(banks[lang]))
+        cache_key = (lang, engine, voice, model_key, tuple(ordered_words))
+        candidates = span_cache.get(cache_key)
+        if candidates is None:
+            predicted = predict_span_phones(engine, lang, ordered_words, voice=voice)
+            candidates = [
+                _validated_candidate(banks[lang], phones, 1.0, lang=lang, word=word,
+                                     model_name=model_name, source=engine)
+                for word, phones in zip(ordered_words, predicted, strict=True)
+            ]
+            span_cache[cache_key] = candidates
+        for offset, candidate in enumerate(candidates):
+            variants[start + offset] = [candidate]
+            sources[start + offset] = engine
+
+    for i, token in enumerate(words):
+        if variants[i] is not None:
+            continue
+        lang, word = token['lang'], token['word']
+        model_path = model_paths.get(lang)
+        model_name = model_path.name if model_path is not None else lang
+        if 'pronunciations' in token:
+            prons = {tuple(s.split()): 1. for s in token['pronunciations']}
+            source = 'explicit'
+        else:
+            key = word.lower()
+            prons = entries.get(lang, {}).get(key, {})
+            source = entry_sources.get(lang, {}).get(key, 'dictionary')
+            if not prons:
+                raise ValueError(f'token {i} ({lang}): {word!r} missing from dictionary; supply pronunciations')
+        variants[i] = [
+            _validated_candidate(banks[lang], p, prior, lang=lang, word=word,
+                                 model_name=model_name, source=source)
+            for p, prior in prons.items()
+        ]
+        sources[i] = source
+
+    return variants, sources
+
+
 @contextmanager
-def alignment_session(words, models, dictionaries=None, *, generate_oovs=None):
+def alignment_session(words, models, dictionaries=None, *, generate_oovs=_DEFAULT_G2P,
+                      g2p_engine=None, g2p_engines=None, g2p_voices=None, g2p_models=None):
     """Keep models and needed lexicon entries open for the supplied vocabulary."""
     _validate(words)
     languages = sorted({w['lang'] for w in words})
     missing = sorted(set(languages) - models.keys())
     if missing:
         raise ValueError('no acoustic model configured for language: ' + ', '.join(missing))
-    dict_paths = {lang: Path((dictionaries or {}).get(lang) or Path(models[lang]).with_suffix('.dict')).resolve()
-                  for lang in languages}
+    config = build_g2p_config(g2p_engine=g2p_engine, g2p_engines=g2p_engines,
+                              g2p_voices=g2p_voices, g2p_models=g2p_models)
+    config.validate_for_tags(languages, allowed_tags=models.keys())
+
+    mfa_languages = [lang for lang in languages if not config.is_external(lang)]
+    dict_paths = {}
     wanted = defaultdict(set)
     tag_words = defaultdict(set)
     for token in words:
-        if 'pronunciations' not in token:
-            lang, word = token['lang'], token['word'].lower()
+        lang = token['lang']
+        if 'pronunciations' not in token and not config.is_external(lang):
+            if lang not in dict_paths:
+                dict_paths[lang] = _resolve_dictionary_path(lang, models[lang], dictionaries)
+            word = token['word'].lower()
             wanted[dict_paths[lang]].add(word)
             tag_words[lang].add(word)
     lexicons = {path: _dictionary(path, vocab) for path, vocab in wanted.items()}
-    entries = {lang: lexicons.get(path, {}) for lang, path in dict_paths.items()}
-    if generate_oovs is not None:
-        for lang in languages:
-            missing = sorted(tag_words[lang] - entries[lang].keys())
-            if missing:
+    entries = {lang: dict(lexicons.get(dict_paths[lang], {})) for lang in mfa_languages if lang in dict_paths}
+    entry_sources = {lang: {w: 'dictionary' for w in entries[lang]} for lang in entries}
+
+    oov_generator = generate_oovs
+    if oov_generator is _DEFAULT_G2P:
+        oov_generator = partial(generate_mfa_oovs, models=models, overrides=config.mfa_models)
+    if oov_generator is not None:
+        for lang in mfa_languages:
+            missing_words = sorted(tag_words[lang] - entries.get(lang, {}).keys())
+            if missing_words:
                 # Two tags may share a dictionary and use different G2P models.
-                entries[lang] = {**entries[lang], **generate_oovs(lang, missing)}
+                generated = oov_generator(lang, missing_words)
+                entries[lang] = {**entries.get(lang, {}), **generated}
+                sources = entry_sources.setdefault(lang, {})
+                for w in generated:
+                    if w not in sources:
+                        sources[w] = 'mfa'
+
+    model_paths = {lang: Path(models[lang]) for lang in languages}
+    model_keys = {lang: path.resolve() for lang, path in model_paths.items()}
+    span_cache = {}
     with tempfile.TemporaryDirectory() as staging:
         loaded = {}
         banks = {}
         for lang in languages:
-            path = Path(models[lang])
-            key = path.resolve()
+            path = model_paths[lang]
+            key = model_keys[lang]
             if key not in loaded:
                 loaded[key] = LanguageModel(path, Path(staging) / str(len(loaded)))
             banks[lang] = loaded[key]
-        yield partial(_align_recording, language_models=banks, entries=entries)
+        yield partial(_align_recording, language_models=banks, entries=entries,
+                      entry_sources=entry_sources, g2p_config=config,
+                      model_paths=model_paths, model_keys=model_keys, span_cache=span_cache)
 
 
 def align_words(audio, words, models, dictionaries=None, *, acoustic_scale=0.1, en_frame_bias=0.0,
-                score_candidates=True):
+                score_candidates=True, g2p_engine=None, g2p_engines=None, g2p_voices=None,
+                g2p_models=None, generate_oovs=_DEFAULT_G2P):
     """Align tagged words using language-keyed MFA archives, optionally scoring candidates."""
-    with alignment_session(words, models, dictionaries) as align:
+    with alignment_session(words, models, dictionaries, generate_oovs=generate_oovs,
+                           g2p_engine=g2p_engine, g2p_engines=g2p_engines,
+                           g2p_voices=g2p_voices, g2p_models=g2p_models) as align:
         return align(audio, words, acoustic_scale=acoustic_scale, en_frame_bias=en_frame_bias,
                      score_candidates=score_candidates)
 
 
-def _align_recording(audio, words, *, language_models, entries, acoustic_scale=0.1,
-                     en_frame_bias=0.0, score_candidates=True):
-    from kalpy.data import Segment
-
+def _align_recording(audio, words, *, language_models, entries, entry_sources=None,
+                     g2p_config=None, model_paths=None, model_keys=None, span_cache=None,
+                     acoustic_scale=0.1, en_frame_bias=0.0, score_candidates=True):
     if not math.isfinite(acoustic_scale) or acoustic_scale <= 0 or not math.isfinite(en_frame_bias):
         raise ValueError('expected a positive finite acoustic scale and finite English frame bias')
+    _validate(words)
+    missing = sorted({w['lang'] for w in words} - language_models.keys())
+    if missing:
+        raise ValueError('no acoustic model configured for language: ' + ', '.join(missing))
     banks = {lang: language_models[lang] for lang in sorted({w['lang'] for w in words})}
+    variants, sources = _resolve_recording_variants(
+        words, banks, entries, entry_sources or {}, g2p_config or G2PConfig(),
+        model_paths or {}, model_keys or {}, span_cache if span_cache is not None else {},
+    )
+    from kalpy.data import Segment
     segment = Segment(Path(audio))
-    variants = []
-    for i, token in enumerate(words):
-        lang, word = token['lang'], token['word']
-        prons = entries[lang].get(word.lower(), {})
-        if 'pronunciations' in token:
-            prons = {tuple(s.split()): 1. for s in token['pronunciations']}
-        if not prons:
-            raise ValueError(f'token {i} ({lang}): {word!r} missing from dictionary; supply pronunciations')
-        variants.append([banks[lang].candidate(p, prior) for p, prior in prons.items()])
 
     silence_prons = {l: bank.candidate((bank.silence,), 1.0, silence=True) for l, bank in banks.items()}
     graph = JointGraph(words, variants, silence_prons, banks)
@@ -367,7 +500,8 @@ def _align_recording(audio, words, *, language_models, entries, acoustic_scale=0
                                                        features[lang][phone_start:phone_end])
                 phones.append(phone)
                 phone_start = phone_end
-            word = dict(word=token['word'], lang=lang, **interval(cursor, end), phones=phones)
+            word = dict(word=token['word'], lang=lang, **interval(cursor, end), phones=phones,
+                        pronunciation_source=sources[word_idx])
             if score_candidates:
                 choices = variants[word_idx]
                 hmms = [graph.hmms[lang, v.ids, context] for v in choices]
@@ -393,7 +527,26 @@ def main(argv=None):
     parser.add_argument('--acoustic-scale', type=float, default=0.1)
     parser.add_argument('--en-frame-bias', type=float, default=0.,
                         help='additive English frame bias before acoustic scaling in joint alignment')
+    parser.add_argument('--g2p', action='append', default=[], metavar='LANG=PATH',
+                        help='override the installed MFA G2P model for missing words in this tag')
+    parser.add_argument('--g2p-engine', action='append', default=[], metavar='ENGINE|LANG=ENGINE[,...]',
+                        help='G2P engine globally (NAME), per tag (LANG=NAME), or comma-separated list '
+                             '(repeatable; e.g. ko=g2pk2,en=mfa): mfa, espeak-ng, g2pk2, epitran')
+    parser.add_argument('--g2p-voice', action='append', default=[], metavar='LANG=VOICE',
+                        help='override the external G2P voice or language/script code for this tag')
     args = parser.parse_args(argv)
+    try:
+        default_engine, engine_overrides = parse_g2p_engines(args.g2p_engine)
+        voice_overrides = parse_g2p_voices(args.g2p_voice)
+        g2p_models = parse_tag_paths(args.g2p)
+        g2p_config = build_g2p_config(
+            g2p_engine=default_engine,
+            g2p_engines=engine_overrides,
+            g2p_voices=voice_overrides,
+            g2p_models=g2p_models,
+        )
+    except ValueError as exc:
+        parser.exit(1, f'{parser.prog}: {exc}\n')
     from .mfa_runtime import use_cli_runtime
     import sys
     use_cli_runtime('kaldi_rust.codeswitch', sys.argv[1:] if argv is None else argv)
@@ -401,13 +554,13 @@ def main(argv=None):
         result = align_words(args.audio, json.loads(args.transcript.read_text(encoding='utf8')),
                              dict(ko=args.ko_model, en=args.en_model),
                              dict(ko=args.ko_dict, en=args.en_dict), acoustic_scale=args.acoustic_scale,
-                             en_frame_bias=args.en_frame_bias)
+                             en_frame_bias=args.en_frame_bias, g2p_engine=g2p_config)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=args.output.parent) as staging:
             tmp = Path(staging) / 'alignment.json'
             tmp.write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + '\n', encoding='utf8')
             tmp.replace(args.output)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, ImportError, RuntimeError) as exc:
         parser.exit(1, f'{parser.prog}: {exc}\n')
 
 
