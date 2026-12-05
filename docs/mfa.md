@@ -86,7 +86,7 @@ uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGri
 
 Each tag is a case-sensitive key. The CLI resolves short language tags (for example `ko`, `en`, `fr`, `de`, `ja`, `es`, and `zh`) or an exact installed MFA model ID, using MFA's configured acoustic and dictionary directories. For `zh`, the default pair is `mandarin_mfa` and `mandarin_china_mfa`. For `en`, both IDs are `english_us_arpa`. Install the pair once with `mfa model download acoustic MODEL_ID` and `mfa model download dictionary DICTIONARY_ID`. Alignment then runs offline. [Model installation example](../README.md#align-a-recording-with-language-tags)
 
-Explicit `--model LANG=PATH` and `--dict LANG=PATH` take priority for that tag. For dictionary lookup, a same-basename `.dict` beside the selected model takes priority over the installed dictionary. For a JSON transcript with explicit pronunciations on every word of a language, only its acoustic model is needed. Models may use different phone symbols. Each dictionary must use its own model's inventory. The decoder currently reads diagonal GMM alignment models with mono-, bi- or triphone trees and a common frame grid. Individual model combinations may place switch boundaries differently because their acoustic likelihoods are trained independently. [MFA acoustic model catalog](https://mfa-models.readthedocs.io/en/latest/acoustic/index.html)
+Explicit `--model LANG=PATH` and `--dict LANG=PATH` take priority for that tag. For dictionary lookup, a same-basename `.dict` beside the selected model takes priority over the installed dictionary. For a JSON transcript with explicit pronunciations on every word of a language, only its acoustic model is needed. Models may use different phone symbols. Each dictionary must use its own model's inventory. The decoder currently reads diagonal GMM alignment models with mono-, bi- or triphone trees and a common frame shift. Models that mix reflected and complete edge windows must also share an extraction sample rate. When all models use complete windows, their window lengths must match. Individual model combinations may place switch boundaries differently because their acoustic likelihoods are trained independently. [MFA acoustic model catalog](https://mfa-models.readthedocs.io/en/latest/acoustic/index.html)
 
 Tags apply across newlines until the next tag. With a single explicit `--model`, plain text works too. Supply dictionary tokens separated by whitespace for scripts without spaces. Tags can also touch a word, e.g. `[en]meeting[ko]을`, to switch at a suffix. The parser trims common sentence punctuation such as commas, periods and question marks at token edges. Out-of-dictionary forms use the installed G2P. To supply a specific pronunciation, use the per-word JSON format below. Tag with the model that represents the spoken pronunciation, including for loanwords.
 
@@ -271,7 +271,7 @@ uv run kaldi-rust-codeswitch-align recording.wav words.json result.json \
 
 A dictionary with the same basename beside its model is discovered automatically (for example, `korean_mfa.zip` and `korean_mfa.dict`). A language can also get all of its pronunciations directly from the transcript. By default all listed dictionary pronunciations compete using their pronunciation weights. Per-token `pronunciations` replaces the dictionary entry with equally weighted alternatives and also handles out-of-vocabulary forms. Use the exact dictionary phone symbols. For switches inside a whitespace-delimited token, supply separately tagged lexical units.
 
-The aligner extracts full-recording features with each speaker-independent MFA model. Both models must use a matching frame grid. It compiles the allowed HMM paths with their own context tree, transition probabilities and GMM pdfs. It preserves neighboring phone context within a language, resets context across languages, and allows a pause at each word boundary. A pause uses the preceding language's silence model, or the first language's model at onset. The current graph uses equal pause/skip entry weights. Pronunciation scores and output intervals use half-open frame spans. Times are in seconds from the start of the file.
+The aligner extracts full-recording features with each speaker-independent MFA model. Both models use the same frame shift. It compiles the allowed HMM paths with their own context tree, transition probabilities and GMM pdfs. It preserves neighboring phone context within a language, resets context across languages, and allows a pause at each word boundary. A pause uses the preceding language's silence model, or the first language's model at onset. The current graph uses equal pause/skip entry weights. Pronunciation scores and output intervals use half-open frame spans. Times are in seconds from the start of the file.
 
 - **Alignment.** One Viterbi search covers the recording. Each word contains its model language, aligned phone intervals, and the zero-based index of the selected dictionary or supplied candidate. Optional silence intervals appear separately. The default acoustic scale is 0.1. A relative English likelihood offset can be supplied via `--en-frame-bias` if calibrated on annotated switch boundaries. The default is zero.
 - **Word scores.** On the chosen word interval, the forward algorithm sums all HMM paths for each candidate with the same external phone context. `forward_log_score` uses unscaled acoustic log likelihoods and trained HMM transition probabilities. `delta_from_best` subtracts the best candidate's score on that interval. Neither score includes dictionary priors, alignment bias, or human-rating calibration. An impossible candidate has JSON `null` for both scores.
@@ -360,4 +360,70 @@ The supplied tagged transcripts were:
 [ja] 興味 を そそら れる 村 を 三十 分 ほど 散策 する の は 価値 が あり ます
 ```
 
-Each recording produced the same start and end frames with IPA enabled or disabled. The raw and IPA Praat tiers also matched interval by interval. A separate 45.54-second recording constructed by joining English, French, Spanish, Korean, Japanese and Mandarin speech preserved all 106 word intervals and 419 phone intervals. Adding the Italian segment to that file produced a frame-grid error. All seven models use a 10 ms frame shift, but the Italian model uses `snip_edges=true` and the other six use `false`, which places their first frame centers at different times. Italian was verified on its own recording. These comparisons measure preservation of timestamps when displaying IPA. [FLEURS recordings](https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd)
+Each recording produced the same start and end frames with IPA enabled or disabled. The raw and IPA Praat tiers also matched interval by interval. A separate 45.54-second recording constructed by joining English, French, Spanish, Korean, Japanese and Mandarin speech preserved all 106 word intervals and 419 phone intervals. The complete file with Italian also aligned (53.46 seconds, 121 words and 493 phones).
+
+### Align Italian alongside the other six languages
+
+Use a tagged transcript, the VoxCommunis Italian archive and its matching dictionary. The other tags resolve to their installed models. For example, this command routes French, Spanish and Korean words through their configured G2P engines and uses the dictionaries for the remaining tags.
+
+```sh
+uv run kaldi-rust-multilingual-align mixed.wav tagged.txt mixed.TextGrid \
+  --model it=it_vxc_acoustic17.zip --dict it=italian.dict \
+  --g2p-engine fr=espeak-ng,es=epitran,ko=g2pk2 --ipa
+```
+
+All seven verified archives extract a 25 ms window every 10 ms at 16 kHz. The Italian model uses complete windows, with the first center at 12.5 ms. The other models reflect samples at the recording edges, with the first center at 5 ms. The decoder uses the latter timeline for mixed recordings. It scores each model’s native feature row nearest to the requested time and uses the closest available row at either edge. For mixed edge settings, the decoder subtracts a recording-level constant from each model’s log likelihoods before joint Viterbi decoding. The constant is the median of the best graph-active emission at each frame. This reduces the effect of different model score baselines when choosing language boundaries. Pronunciation candidate scoring uses the original acoustic likelihoods. Italian on its own keeps its native frame count. [Kaldi frame extraction](https://github.com/kaldi-asr/kaldi/blob/master/src/feat/feature-window.cc)
+
+The CS-FLEURS Read test used original bilingual recordings from six language pairs, including two Italian–English recordings. Each was aligned on its own. Their original PCM samples were then concatenated in the order listed below and the seven-language WAV was aligned in one call (34.26 seconds, 82 words and 330 phones). The language tags and Chinese and Japanese token boundaries were supplied. This file contains read code-switching within clips and speaker changes at the joins.
+
+| Source recording | Seconds | Words | Phones |
+| --- | ---: | ---: | ---: |
+| `ita_1839_SC` | 6.06 | 12 | 46 |
+| `fra_1755_MW` | 3.66 | 10 | 38 |
+| `kor_1755_KC` | 4.20 | 8 | 47 |
+| `jpn_1700_SS` | 5.04 | 16 | 43 |
+| `spa_1908_KR` | 5.52 | 11 | 59 |
+| `cmn_1908_PP` | 4.20 | 13 | 40 |
+| `ita_1957_SC` | 5.58 | 12 | 57 |
+
+JSON and Praat reported the same word, raw-phone and IPA interval boundaries. Adding IPA preserved the complete unannotated alignment. The recording transcripts provide the word sequence. They do not include manually labeled phone boundary times. [CS-FLEURS Read test recordings and transcripts](https://huggingface.co/datasets/byan/cs-fleurs/tree/0cdbf166c5517ae4b6eb1c54248522eedec53017/read/test)
+
+A second 7-language WAV reordered the clips and substituted a different Italian–English recording (`ita_1908_SC`). The decoder only received the tagged text in both runs. The source WAV boundaries give an independent check on clip membership. For finer timing, the table compares each interval with its single-clip alignment shifted to its position in the combined WAV. Those reference alignments are estimates.
+
+| CS-FLEURS recording | Words / phones | Words outside their source clip | Absolute word boundary difference (95th percentile) | Absolute phone boundary difference (95th percentile) |
+| --- | ---: | ---: | ---: | ---: |
+| Original order, 34.26 s | 82 / 330 | 0 | 29 ms | 20 ms |
+| Reordered, 35.40 s | 81 / 362 | 0 | 30 ms | 20 ms |
+
+The largest word boundary difference across these two comparisons was 410 ms. Phone comparisons used matching pronunciation sequences (330 and 362 intervals). Some MFA feature configurations add random dither or pitch noise. Processing earlier files in the same batch can therefore shift a boundary relative to a fresh process.
+
+<details>
+<summary>Reproduce the CS-FLEURS recording and transcript</summary>
+
+Download the following original WAV files from the pinned Read test split and place them in a directory together. Run this Python script there. It copies the 16 kHz mono PCM samples in order. The aligner receives the resulting WAV and tagged transcript. Source clip times are used only for evaluation.
+
+```python
+from pathlib import Path
+import wave
+
+clips = [
+    ("ita_1839_SC", "[it] pensa alla [en] ski route [it] come a un percorso simile a quello [en] hiking"),
+    ("fra_1755_MW", "[fr] une [en] bomb [fr] a explosé devant le bureau du [en] governor general"),
+    ("kor_1755_KC", "[en] bomb [ko] 한 발이 [en] governor general [ko] 집무실 밖에서 폭발했다"),
+    ("jpn_1700_SS", "[ja] 海 の 下 は [en] thinner [ja] で 高地 の 下 は [en] thicker [ja] に なっ て い ます"),
+    ("spa_1908_KR", "[es] es un método importante para diferenciar entre ciertos [en] verbs [es] y objetos"),
+    ("cmn_1908_PP", "[zh] 这 是 一 个 重要 的 方法 来 区分 某些 [en] verbs [zh] 和 宾语"),
+    ("ita_1957_SC", "[it] lui ha detto che le speculazioni sono solo [en] political [it] chiacchiere e idiozie"),
+]
+
+with wave.open("mixed.wav", "wb") as output:
+    output.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+    for name, _ in clips:
+        with wave.open(name + ".wav", "rb") as source:
+            assert source.getparams()[:3] == (1, 2, 16000)
+            output.writeframes(source.readframes(source.getnframes()))
+
+Path("tagged.txt").write_text(" ".join(line for _, line in clips), encoding="utf-8")
+```
+
+</details>

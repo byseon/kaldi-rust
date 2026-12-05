@@ -228,31 +228,115 @@ class JointGraph:
         self.lines.append(f'{base+final} {exit_state} 0 0')
 
 
+def _positive_option(value, label):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        raise ValueError(f'expected positive finite {label}, got {value!r}')
+    return float(value)
+
+
+def _snipped_bounds(canonical_count, hop, window):
+    min_samples = canonical_count * hop - hop // 2
+    max_samples = (canonical_count + 1) * hop - 1 - hop // 2
+    lo = 0 if min_samples < window else 1 + (min_samples - window) // hop
+    hi = 0 if max_samples < window else 1 + (max_samples - window) // hop
+    return lo, hi
+
+
+def _snipped_row_indices(canonical_count, native_count, hop, window):
+    """Map unsnipped frame centers to nearest snipped row indices (ties -> lower)."""
+    import numpy as np
+
+    if canonical_count <= 0 or native_count <= 0 or hop <= 0 or window <= 0:
+        raise ValueError('expected positive frame counts, hop, and window')
+    centers = np.arange(canonical_count, dtype=np.int64) * (2 * hop) + hop
+    lower = (centers - window) // (2 * hop)
+    upper = lower + 1
+    lower_dist = centers - (lower * (2 * hop) + window)
+    upper_dist = (upper * (2 * hop) + window) - centers
+    nearest = np.where(lower_dist <= upper_dist, lower, upper)
+    return np.clip(nearest, 0, native_count - 1)
+
+
 def _acoustics(segment, graph, banks, *, retain_features):
     import numpy as np
     from kalpy.utterance import Utterance
 
-    raw = None
-    reference_grid = None
-    features_by_language = {}
+    if not banks:
+        raise ValueError('expected at least one acoustic model')
+
+    shifts = set()
+    origins = {}
     for lang, bank in banks.items():
         opts = bank.archive.mfcc_options
-        grid = (opts['frame_shift'], opts['frame_length'] if opts['snip_edges'] else None)
-        if reference_grid is not None and grid != reference_grid:
+        shifts.add(_positive_option(opts.get('frame_shift'), 'frame_shift'))
+        snip = bool(opts['snip_edges'])
+        raw_len = opts.get('frame_length') if snip else None
+        origins[lang] = (snip, None if raw_len is None else _positive_option(raw_len, 'frame_length'))
+
+    if len(shifts) != 1:
+        raise ValueError('models must use the same frame shift and time origin')
+    frame_shift = next(iter(shifts))
+    homogeneous = len(set(origins.values())) == 1
+
+    hop = None
+    windows = {}
+    if homogeneous:
+        step_seconds = frame_shift / 1000
+        ordered = list(banks.items())
+    else:
+        if all(snip for snip, _ in origins.values()):
             raise ValueError('models must use the same frame shift and time origin')
-        reference_grid = grid
-        features = Utterance(segment, '').generate_features(bank.archive).numpy()
-        if retain_features:
-            features_by_language[lang] = features
-        if raw is None:
-            raw = np.empty((len(features), len(graph.columns)), dtype=np.float64)
-        if not len(features) or len(features) != len(raw):
+        rates = {_positive_option(b.archive.mfcc_options.get('sample_frequency'), 'sample_frequency')
+                 for b in banks.values()}
+        if len(rates) != 1:
+            raise ValueError('mixed snip_edges models must use the same extraction sample_frequency')
+        sample_freq = next(iter(rates))
+        hop = int(sample_freq * 0.001 * frame_shift)
+        if hop <= 0:
+            raise ValueError(f'frame_shift {frame_shift}ms truncates to zero samples at {sample_freq}Hz')
+        for lang, (snip, frame_length) in origins.items():
+            if snip:
+                window = int(sample_freq * 0.001 * _positive_option(frame_length, 'frame_length'))
+                if window <= 0:
+                    raise ValueError(f'frame_length {frame_length}ms truncates to zero samples at {sample_freq}Hz')
+                windows[lang] = window
+        step_seconds = hop / sample_freq
+        ordered = sorted(banks.items(), key=lambda item: origins[item[0]][0])
+
+    raw = None
+    canonical_count = None
+    snipped_counts = {}
+    features_by_language = {}
+    for lang, bank in ordered:
+        feats = Utterance(segment, '').generate_features(bank.archive).numpy()
+        native_count = len(feats)
+        if native_count <= 0:
             raise ValueError('models must produce nonempty features on the same frame grid')
+        if homogeneous or lang not in windows:
+            if canonical_count is None:
+                canonical_count = native_count
+                raw = np.empty((canonical_count, len(graph.columns)), dtype=np.float64)
+            elif native_count != canonical_count:
+                raise ValueError('models must produce nonempty features on the same frame grid')
+        else:
+            window = windows[lang]
+            if snipped_counts.setdefault(window, native_count) != native_count:
+                raise ValueError('models must produce nonempty features on the same frame grid')
+            lo, hi = _snipped_bounds(canonical_count, hop, window)
+            if not lo <= native_count <= hi:
+                raise ValueError(
+                    f'model {lang!r} produced {native_count} snipped frames; expected {lo}..{hi} '
+                    f'for {canonical_count} unsnipped frames (hop={hop}, window={window} samples)'
+                )
+            feats = feats[_snipped_row_indices(canonical_count, native_count, hop, window)]
+        if retain_features:
+            features_by_language[lang] = feats
         pdfs = [pdf for l, pdf in graph.columns if l == lang]
         columns = [graph.columns[lang, pdf] for pdf in pdfs]
-        raw[:, columns] = bank.hmm.scores(features.tolist(), pdfs)
+        raw[:, columns] = bank.hmm.scores(feats.tolist(), pdfs)
+        del feats
 
-    return raw, reference_grid[0] / 1000, features_by_language
+    return raw, step_seconds, features_by_language
 
 
 def _rank_candidates(candidates, hmms, columns, frames):
@@ -501,6 +585,35 @@ def _attach_ipa(result, phone_models):
     return result
 
 
+def _viterbi_scores(raw, columns, banks, *, en_frame_bias=0.0):
+    snips = set()
+    for lang in {lang for lang, _ in columns}:
+        opts = getattr(getattr(banks[lang], "archive", None), "mfcc_options", {}) or {}
+        snip = opts.get("snip_edges")
+        if snip is not None:
+            snips.add(bool(snip))
+    mixed = snips == {False, True}
+    en_cols = [col for (lang, _), col in columns.items() if lang == "en"] if en_frame_bias else []
+    if not mixed and not en_cols:
+        return raw
+    # Keep raw acoustics unchanged so candidate scoring uses uncentered scores.
+    scores = raw.copy()
+    if mixed:
+        import numpy as np
+
+        by_bank: dict[int, list[int]] = {}
+        for (lang, _), col in columns.items():
+            by_bank.setdefault(id(banks[lang]), []).append(col)
+        for cols in by_bank.values():
+            best = np.max(scores[:, cols], axis=1)
+            finite = best[np.isfinite(best)]
+            if finite.size:
+                scores[:, cols] -= float(np.median(finite))
+    if en_cols:
+        scores[:, en_cols] += en_frame_bias
+    return scores
+
+
 def _align_recording(audio, words, *, language_models, entries, entry_sources=None,
                      g2p_config=None, model_paths=None, model_keys=None, span_cache=None,
                      phone_model_cache=None, acoustic_scale=0.1, en_frame_bias=0.0,
@@ -523,10 +636,7 @@ def _align_recording(audio, words, *, language_models, entries, entry_sources=No
     graph = JointGraph(words, variants, silence_prons, banks)
 
     raw, frame_shift, features = _acoustics(segment, graph, banks, retain_features=score_candidates)
-    joint = raw
-    if en_frame_bias:
-        joint = raw.copy()
-        joint[:, [col for (l, _), col in graph.columns.items() if l == 'en']] += en_frame_bias
+    joint = _viterbi_scores(raw, graph.columns, banks, en_frame_bias=en_frame_bias)
     fst = '\n'.join(graph.lines)
     path, total = _native.viterbi_align(fst, graph.pdf_columns, joint.tolist(),
                                        acoustic_scale=acoustic_scale, beam=math.inf)

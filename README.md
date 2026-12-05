@@ -62,7 +62,7 @@ printf '%s\n' '[ko] 안녕 [en] hello [fr] bonjour' > transcript.txt
 uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
 ```
 
-- **모델 선택**. `[ko]`는 `korean_mfa`, `[en]`은 `english_us_arpa`, `[fr]`은 `french_mfa`를 선택합니다. 태그는 대소문자를 구분하며 줄이 바뀌어도 다음 태그까지 유지됩니다. `[english_mfa]`처럼 설치된 모델 ID를 직접 써도 됩니다. 함께 쓰는 음향 모델은 이 디코더가 읽을 수 있는 GMM-HMM이어야 하고 프레임 시간축이 맞아야 합니다. [모델 호환 조건](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#multilingual-alignment)
+- **모델 선택**. `[ko]`는 `korean_mfa`, `[en]`은 `english_us_arpa`, `[fr]`은 `french_mfa`를 선택합니다. 태그는 대소문자를 구분하며 줄이 바뀌어도 다음 태그까지 유지됩니다. `[english_mfa]`처럼 설치된 모델 ID를 직접 써도 됩니다. 함께 쓰는 음향 모델은 이 디코더가 읽을 수 있는 GMM-HMM이어야 하고 프레임 간격이 맞아야 합니다. [모델 호환 조건](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#multilingual-alignment)
 - **단어 구분**. 일본어·중국어 등은 사전에서 찾을 단위로 띄어 씁니다. `[en]meeting[ko]을`처럼 한 어절의 접미사 앞에서도 모델을 바꿀 수 있습니다. 조사처럼 분리한 단위도 해당 언어의 사전에 있거나 발음을 직접 지정해야 합니다.
 - **경로 지정**. 한 언어만 다른 모델로 처리하려면 명령 끝에 `--model en=/path/to/model.zip --dict en=/path/to/lexicon.dict`를 붙입니다. 사전만 바꿀 때는 `--dict`만 써도 됩니다. 명시한 사전, 모델 옆의 같은 이름인 `.dict`, MFA 저장소의 사전 순서로 찾습니다. `--model`을 하나만 명시하면 단일 언어 전사는 태그를 생략할 수 있습니다.
 - **사전에 없는 단어**. 한국어는 `uv run mfa model download g2p korean_mfa`로 G2P 모델을 한 번 설치합니다. 정렬기가 태그별 미등록 어절의 최상위 발음을 자동 생성합니다. 같은 태그에서 반복되는 어절은 배치 전체에서 한 번만 생성하며, 결과는 메모리에서 재사용합니다. 사전에 있는 단어는 기존 발음과 가중치를 사용합니다. 다른 호환 모델은 `--g2p ko=/path/to/model.zip`로 지정합니다. [한국어 G2P 실행 예시](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#generate-missing-korean-pronunciations)
@@ -80,7 +80,7 @@ uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGri
 
 **Praat에서 확인하려면** WAV와 TextGrid를 열고 두 객체를 함께 선택한 뒤 **View & Edit**를 누릅니다. `words`는 단어, `phones`는 음소, `language`는 각 단어에 적용한 언어입니다. 무음은 빈 구간으로 보입니다. JSON에서는 `words[].phones`에 음소별 시간이, `silence`에 무음 구간이 들어갑니다. `start`와 `end`는 녹음 시작부터의 초 단위 시간이고, 프레임 범위는 `start_frame` 이상 `end_frame` 미만입니다.
 
-`--ipa`를 추가하면 Praat의 `phones_ipa` 티어에서 영어·프랑스어·스페인어·이탈리아어·중국어(보통화)·한국어·일본어 음소를 IPA로 볼 수 있습니다. 이탈리아어는 VoxCommunis 모델과 사전을 직접 지정합니다. 혼합 정렬에 함께 쓰는 모델은 프레임 시간축이 맞아야 합니다. 예를 들어 영어 모음 `AH0`은 `ə`, `AH1`은 `ˈʌ`로 표시됩니다. JSON에서는 음소마다 원래 기호 `phone`과 표시용 `ipa`를 함께 읽을 수 있습니다. [지원하는 모델과 표기 규칙](docs/mfa.md#optional-ipa-display)
+`--ipa`를 추가하면 Praat의 `phones_ipa` 티어에서 영어·프랑스어·스페인어·이탈리아어·중국어(보통화)·한국어·일본어 음소를 IPA로 볼 수 있습니다. 이탈리아어는 VoxCommunis 모델과 사전을 직접 지정합니다. 이탈리아어와 나머지 여섯 언어를 한 녹음에 함께 쓸 수 있습니다. 예를 들어 영어 모음 `AH0`은 `ə`, `AH1`은 `ˈʌ`로 표시됩니다. JSON에서는 음소마다 원래 기호 `phone`과 표시용 `ipa`를 함께 읽을 수 있습니다. [지원하는 모델과 표기 규칙](docs/mfa.md#optional-ipa-display)
 
 ```sh
 uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid --ipa
@@ -283,7 +283,7 @@ To set a pronunciation explicitly, save a per-word array as `words.json` and pas
 
 For Praat, open the recording and `result.TextGrid`, select both objects and choose **View & Edit**. The three tiers are `words`, `phones` and `language`. For machine-readable timestamps, name the output `result.json`. Each word has a language, start and end in seconds, half-open frame offsets and nested phone intervals. Pauses are listed under `silence`. This command exports alignment only. [Multilingual alignment and model compatibility](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#multilingual-alignment)
 
-Pass `--ipa` to view English, French, Spanish, Italian, Mandarin Chinese, Korean and Japanese phone intervals in Praat. Italian uses an explicit VoxCommunis model and dictionary. Combining models in one recording requires compatible frame timing. The `phones_ipa` tier uses the same boundaries as `phones`. For example, English `AH0` is displayed as `ə` and `AH1` as `ˈʌ`. JSON includes both `phone` and `ipa` for each interval. [Supported inventories and display conventions](docs/mfa.md#optional-ipa-display)
+Pass `--ipa` to view English, French, Spanish, Italian, Mandarin Chinese, Korean and Japanese phone intervals in Praat. Italian uses an explicit VoxCommunis model and dictionary. The Italian model can share a recording with the other six languages. The `phones_ipa` tier uses the same boundaries as `phones`. For example, English `AH0` is displayed as `ə` and `AH1` as `ˈʌ`. JSON includes both `phone` and `ipa` for each interval. [Supported inventories and display conventions](docs/mfa.md#optional-ipa-display)
 
 ```sh
 uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid --ipa
