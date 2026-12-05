@@ -100,6 +100,9 @@ def _validate(words):
 
 
 
+_UNRESOLVED_PHONE_MODEL = object()
+
+
 class LanguageModel:
     def __init__(self, path, root):
         from montreal_forced_aligner.models import AcousticModel
@@ -111,8 +114,18 @@ class LanguageModel:
         self.silence = self.params['optional_silence_phone']
         table = (self.archive.directory / 'phones.txt').read_text(encoding='utf8')
         self.symbols = {name: int(idx) for name, idx in (line.split() for line in table.splitlines() if line)}
+        self._phone_model = _UNRESOLVED_PHONE_MODEL
         self.hmm = _native._PronunciationHmm(self.archive.tree_path.read_bytes(),
                                              self.archive.alignment_model_path.read_bytes())
+
+    def resolve_phone_model(self):
+        cached = getattr(self, '_phone_model', _UNRESOLVED_PHONE_MODEL)
+        if cached is _UNRESOLVED_PHONE_MODEL:
+            from . import ipa
+
+            cached = ipa.resolve_phone_model(getattr(self, 'symbols', None))
+            self._phone_model = cached
+        return cached
 
     def candidate(self, phones, prior, silence=False):
         names = phones
@@ -215,31 +228,132 @@ class JointGraph:
         self.lines.append(f'{base+final} {exit_state} 0 0')
 
 
+def _positive_option(value, label):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        raise ValueError(f'expected positive finite {label}, got {value!r}')
+    return float(value)
+
+
+def _snipped_bounds(canonical_count, hop, window):
+    min_samples = canonical_count * hop - hop // 2
+    max_samples = (canonical_count + 1) * hop - 1 - hop // 2
+    lo = 0 if min_samples < window else 1 + (min_samples - window) // hop
+    hi = 0 if max_samples < window else 1 + (max_samples - window) // hop
+    return lo, hi
+
+
+def _snipped_row_indices(canonical_count, native_count, hop, window):
+    """Map unsnipped frame centers to nearest snipped row indices (ties -> lower)."""
+    import numpy as np
+
+    if canonical_count <= 0 or native_count <= 0 or hop <= 0 or window <= 0:
+        raise ValueError('expected positive frame counts, hop, and window')
+    centers = np.arange(canonical_count, dtype=np.int64) * (2 * hop) + hop
+    lower = (centers - window) // (2 * hop)
+    upper = lower + 1
+    lower_dist = centers - (lower * (2 * hop) + window)
+    upper_dist = (upper * (2 * hop) + window) - centers
+    nearest = np.where(lower_dist <= upper_dist, lower, upper)
+    return np.clip(nearest, 0, native_count - 1)
+
+
+_KALPY_SAMPLE_FREQUENCY = 16000
+
+
 def _acoustics(segment, graph, banks, *, retain_features):
     import numpy as np
     from kalpy.utterance import Utterance
 
-    raw = None
-    reference_grid = None
-    features_by_language = {}
+    if not banks:
+        raise ValueError('expected at least one acoustic model')
+
+    shifts = set()
+    origins = {}
+    rates = {}
     for lang, bank in banks.items():
         opts = bank.archive.mfcc_options
-        grid = (opts['frame_shift'], opts['frame_length'] if opts['snip_edges'] else None)
-        if reference_grid is not None and grid != reference_grid:
+        shifts.add(_positive_option(opts.get('frame_shift'), 'frame_shift'))
+        raw_rate = opts.get('sample_frequency')
+        if raw_rate is None:
+            rates[lang] = None
+        else:
+            rate = _positive_option(raw_rate, 'sample_frequency')
+            if rate != _KALPY_SAMPLE_FREQUENCY:
+                raise ValueError(
+                    f'model {lang!r} requests unsupported MFCC sample_frequency={raw_rate!r} Hz; '
+                    f'only {_KALPY_SAMPLE_FREQUENCY} Hz acoustic models are supported '
+                    f'(source WAV audio at any sample rate is resampled to {_KALPY_SAMPLE_FREQUENCY} Hz automatically)'
+                )
+            rates[lang] = rate
+        snip = bool(opts['snip_edges'])
+        raw_len = opts.get('frame_length') if snip else None
+        origins[lang] = (snip, None if raw_len is None else _positive_option(raw_len, 'frame_length'))
+
+    if len(shifts) != 1:
+        raise ValueError('models must use the same frame shift and time origin')
+    frame_shift = next(iter(shifts))
+    homogeneous = len(set(origins.values())) == 1
+
+    sample_freq = _KALPY_SAMPLE_FREQUENCY
+    hop = int(sample_freq * 0.001 * frame_shift)
+    if hop <= 0:
+        raise ValueError(f'frame_shift {frame_shift}ms truncates to zero samples at {sample_freq}Hz')
+    step_seconds = hop / sample_freq
+
+    windows = {}
+    if homogeneous:
+        ordered = list(banks.items())
+    else:
+        if all(snip for snip, _ in origins.values()):
             raise ValueError('models must use the same frame shift and time origin')
-        reference_grid = grid
-        features = Utterance(segment, '').generate_features(bank.archive).numpy()
-        if retain_features:
-            features_by_language[lang] = features
-        if raw is None:
-            raw = np.empty((len(features), len(graph.columns)), dtype=np.float64)
-        if not len(features) or len(features) != len(raw):
+        missing_rates = [lang for lang, rate in rates.items() if rate is None]
+        if missing_rates:
+            raise ValueError(
+                f'mixed snip_edges models must explicitly specify sample_frequency={sample_freq} Hz '
+                f'(missing for: {", ".join(missing_rates)})'
+            )
+        for lang, (snip, frame_length) in origins.items():
+            if snip:
+                window = int(sample_freq * 0.001 * _positive_option(frame_length, 'frame_length'))
+                if window <= 0:
+                    raise ValueError(f'frame_length {frame_length}ms truncates to zero samples at {sample_freq}Hz')
+                windows[lang] = window
+        ordered = sorted(banks.items(), key=lambda item: origins[item[0]][0])
+
+    raw = None
+    canonical_count = None
+    snipped_counts = {}
+    features_by_language = {}
+    for lang, bank in ordered:
+        feats = Utterance(segment, '').generate_features(bank.archive).numpy()
+        native_count = len(feats)
+        if native_count <= 0:
             raise ValueError('models must produce nonempty features on the same frame grid')
+        if homogeneous or lang not in windows:
+            if canonical_count is None:
+                canonical_count = native_count
+                raw = np.empty((canonical_count, len(graph.columns)), dtype=np.float64)
+            elif native_count != canonical_count:
+                raise ValueError('models must produce nonempty features on the same frame grid')
+        else:
+            window = windows[lang]
+            if snipped_counts.setdefault(window, native_count) != native_count:
+                raise ValueError('models must produce nonempty features on the same frame grid')
+            lo, hi = _snipped_bounds(canonical_count, hop, window)
+            if not lo <= native_count <= hi:
+                raise ValueError(
+                    f'model {lang!r} produced {native_count} snipped frames; expected {lo}..{hi} '
+                    f'for {canonical_count} unsnipped frames (hop={hop}, window={window} samples)'
+                )
+            feats = feats[_snipped_row_indices(canonical_count, native_count, hop, window)]
+        if retain_features:
+            features_by_language[lang] = feats
         pdfs = [pdf for l, pdf in graph.columns if l == lang]
         columns = [graph.columns[lang, pdf] for pdf in pdfs]
-        raw[:, columns] = bank.hmm.scores(features.tolist(), pdfs)
+        raw[:, columns] = bank.hmm.scores(feats.tolist(), pdfs)
+        del feats
 
-    return raw, reference_grid[0] / 1000, features_by_language
+    return raw, step_seconds, features_by_language
 
 
 def _rank_candidates(candidates, hmms, columns, frames):
@@ -416,6 +530,7 @@ def alignment_session(words, models, dictionaries=None, *, generate_oovs=_DEFAUL
     model_paths = {lang: Path(models[lang]) for lang in languages}
     model_keys = {lang: path.resolve() for lang, path in model_paths.items()}
     span_cache = {}
+    phone_model_cache = {}
     with tempfile.TemporaryDirectory() as staging:
         loaded = {}
         banks = {}
@@ -427,23 +542,162 @@ def alignment_session(words, models, dictionaries=None, *, generate_oovs=_DEFAUL
             banks[lang] = loaded[key]
         yield partial(_align_recording, language_models=banks, entries=entries,
                       entry_sources=entry_sources, g2p_config=config,
-                      model_paths=model_paths, model_keys=model_keys, span_cache=span_cache)
+                      model_paths=model_paths, model_keys=model_keys, span_cache=span_cache,
+                      phone_model_cache=phone_model_cache)
 
 
 def align_words(audio, words, models, dictionaries=None, *, acoustic_scale=0.1, en_frame_bias=0.0,
                 score_candidates=True, g2p_engine=None, g2p_engines=None, g2p_voices=None,
-                g2p_models=None, generate_oovs=_DEFAULT_G2P):
+                g2p_models=None, generate_oovs=_DEFAULT_G2P, include_ipa=False,
+                detect_quiet_pauses=False):
     """Align tagged words using language-keyed MFA archives, optionally scoring candidates."""
     with alignment_session(words, models, dictionaries, generate_oovs=generate_oovs,
                            g2p_engine=g2p_engine, g2p_engines=g2p_engines,
                            g2p_voices=g2p_voices, g2p_models=g2p_models) as align:
-        return align(audio, words, acoustic_scale=acoustic_scale, en_frame_bias=en_frame_bias,
-                     score_candidates=score_candidates)
+        kwargs = dict(acoustic_scale=acoustic_scale, en_frame_bias=en_frame_bias,
+                      score_candidates=score_candidates)
+        if include_ipa:
+            kwargs['include_ipa'] = True
+        if detect_quiet_pauses:
+            kwargs['detect_quiet_pauses'] = True
+        return align(audio, words, **kwargs)
+
+
+def _resolve_bank_phone_model(bank, cache=None):
+    key = id(bank)
+    if cache is not None and key in cache:
+        return cache[key]
+    resolver = getattr(bank, 'resolve_phone_model', None)
+    if callable(resolver):
+        model_id = resolver()
+    else:
+        symbols = getattr(bank, 'symbols', None)
+        if symbols is None:
+            model_id = None
+        else:
+            from . import ipa
+
+            model_id = ipa.resolve_phone_model(symbols)
+    if cache is not None:
+        cache[key] = model_id
+    return model_id
+
+
+def _attach_ipa(result, phone_models):
+    """Attach optional model-specific IPA display fields once after alignment.
+
+    Each aligned word retains ``lang`` and raw ``phones`` and gains
+    ``phone_model`` (the canonical stock inventory ID, or ``None`` when there
+    is no exact stock inventory match). Each phone gains ``ipa`` from
+    :func:`kaldi_rust.ipa.phone_to_ipa` (NFC string or ``None`` for silence
+    ``sil``, special symbols such as ``spn``/``<eps>``, unknown phones, or
+    unmatched acoustic models). Inter-word ``silence`` entries and all
+    frame/time intervals are left untouched.
+    """
+    from .ipa import STOCK_MODELS, phone_to_ipa
+
+    for word in result['words']:
+        raw_model = phone_models[word['lang']]
+        model_name = raw_model if isinstance(raw_model, str) and raw_model in STOCK_MODELS else None
+        word['phone_model'] = model_name
+        for phone in word['phones']:
+            phone['ipa'] = phone_to_ipa(model_name, phone['phone'])
+    return result
+
+
+def _viterbi_scores(raw, columns, banks, *, en_frame_bias=0.0):
+    snips = set()
+    for lang in {lang for lang, _ in columns}:
+        opts = getattr(getattr(banks[lang], "archive", None), "mfcc_options", {}) or {}
+        snip = opts.get("snip_edges")
+        if snip is not None:
+            snips.add(bool(snip))
+    mixed = snips == {False, True}
+    en_cols = [col for (lang, _), col in columns.items() if lang == "en"] if en_frame_bias else []
+    if not mixed and not en_cols:
+        return raw
+    # Keep raw acoustics unchanged so candidate scoring uses uncentered scores.
+    scores = raw.copy()
+    if mixed:
+        import numpy as np
+
+        by_bank: dict[int, list[int]] = {}
+        for (lang, _), col in columns.items():
+            by_bank.setdefault(id(banks[lang]), []).append(col)
+        for cols in by_bank.values():
+            best = np.max(scores[:, cols], axis=1)
+            finite = best[np.isfinite(best)]
+            if finite.size:
+                scores[:, cols] -= float(np.median(finite))
+    if en_cols:
+        scores[:, en_cols] += en_frame_bias
+    return scores
+
+
+def _quiet_pause_scores(joint, wave, frame_shift, graph, *, acoustic_scale):
+    import numpy as np
+
+    if not math.isfinite(acoustic_scale) or acoustic_scale <= 0:
+        raise ValueError('expected a positive finite acoustic scale')
+    if joint.ndim != 2 or joint.size == 0 or not math.isfinite(frame_shift) or frame_shift <= 0:
+        return joint
+    pause_cols = set()
+    word_cols = set()
+    for col, label in zip(graph.pdf_columns, graph.labels, strict=True):
+        (pause_cols if label.word is None else word_cols).add(col)
+    silence_cols = np.asarray(sorted(pause_cols - word_cols), dtype=np.intp)
+    if silence_cols.size == 0:
+        return joint
+    samples = np.asarray(wave, dtype=np.float64)
+    if samples.ndim != 1 or samples.size == 0:
+        return joint
+    n_frames = joint.shape[0]
+    edges = np.clip(
+        np.round(np.arange(n_frames + 1, dtype=np.float64) * frame_shift * 16000.0).astype(np.int64),
+        0, len(samples),
+    )
+    starts, ends = edges[:-1], edges[1:]
+    widths = ends - starts
+    valid = widths > 0
+    if not np.any(valid):
+        return joint
+    cumsum = np.empty(len(samples) + 1, dtype=np.float64)
+    cumsum[0] = 0.0
+    np.cumsum(samples * samples, out=cumsum[1:])
+    energy = (cumsum[ends[valid]] - cumsum[starts[valid]]) / widths[valid]
+    db = 10.0 * np.log10(np.maximum(energy, 1e-12))
+    threshold = min(float(np.percentile(db, 10)) + 6.0, float(np.percentile(db, 95)) - 27.0)
+    quiet = np.zeros(n_frames, dtype=bool)
+    quiet[valid] = db < threshold
+    changes = np.diff(np.pad(quiet.astype(np.int8), 1))
+    run_starts = np.flatnonzero(changes == 1)
+    run_ends = np.flatnonzero(changes == -1)
+    keep = (run_ends - run_starts) * frame_shift >= 0.20 - 1e-12
+    if not np.any(keep):
+        return joint
+    mask = np.zeros(n_frames, dtype=bool)
+    for start, end in zip(run_starts[keep], run_ends[keep]):
+        mask[start:end] = True
+    quiet_rows = np.flatnonzero(mask)
+    best_all = np.max(joint[quiet_rows], axis=1)
+    best_sil = np.max(joint[quiet_rows[:, None], silence_cols], axis=1)
+    eligible = np.isfinite(best_all) & np.isfinite(best_sil)
+    if not np.any(eligible):
+        return joint
+    bonus = np.maximum(0.0, best_all[eligible] - best_sil[eligible] + math.log(2.0) / acoustic_scale)
+    finite_bonus = np.isfinite(bonus)
+    if not np.any(finite_bonus):
+        return joint
+    rows = quiet_rows[eligible][finite_bonus]
+    scores = joint.astype(np.float64, copy=True)
+    scores[rows[:, None], silence_cols] += bonus[finite_bonus, None]
+    return scores
 
 
 def _align_recording(audio, words, *, language_models, entries, entry_sources=None,
                      g2p_config=None, model_paths=None, model_keys=None, span_cache=None,
-                     acoustic_scale=0.1, en_frame_bias=0.0, score_candidates=True):
+                     phone_model_cache=None, acoustic_scale=0.1, en_frame_bias=0.0,
+                     score_candidates=True, include_ipa=False, detect_quiet_pauses=False):
     if not math.isfinite(acoustic_scale) or acoustic_scale <= 0 or not math.isfinite(en_frame_bias):
         raise ValueError('expected a positive finite acoustic scale and finite English frame bias')
     _validate(words)
@@ -462,10 +716,10 @@ def _align_recording(audio, words, *, language_models, entries, entry_sources=No
     graph = JointGraph(words, variants, silence_prons, banks)
 
     raw, frame_shift, features = _acoustics(segment, graph, banks, retain_features=score_candidates)
-    joint = raw
-    if en_frame_bias:
-        joint = raw.copy()
-        joint[:, [col for (l, _), col in graph.columns.items() if l == 'en']] += en_frame_bias
+    joint = _viterbi_scores(raw, graph.columns, banks, en_frame_bias=en_frame_bias)
+    if detect_quiet_pauses:
+        joint = _quiet_pause_scores(joint, segment.wave, frame_shift, graph,
+                                    acoustic_scale=acoustic_scale)
     fst = '\n'.join(graph.lines)
     path, total = _native.viterbi_align(fst, graph.pdf_columns, joint.tolist(),
                                        acoustic_scale=acoustic_scale, beam=math.inf)
@@ -513,6 +767,13 @@ def _align_recording(audio, words, *, language_models, entries, entry_sources=No
     result = dict(duration=duration, frame_shift=frame_shift, frames=len(path), words=aligned, silence=silence)
     if score_candidates:
         result.update(viterbi_score=total, acoustic_scale=acoustic_scale, en_frame_bias=en_frame_bias)
+    if include_ipa:
+        cache = {} if phone_model_cache is None else phone_model_cache
+        phone_models = {
+            lang: _resolve_bank_phone_model(bank, cache)
+            for lang, bank in banks.items()
+        }
+        _attach_ipa(result, phone_models)
     return result
 
 
@@ -534,6 +795,10 @@ def main(argv=None):
                              '(repeatable; e.g. ko=g2pk2,en=mfa): mfa, espeak-ng, g2pk2, epitran')
     parser.add_argument('--g2p-voice', action='append', default=[], metavar='LANG=VOICE',
                         help='override the external G2P voice or language/script code for this tag')
+    parser.add_argument('--ipa', action='store_true',
+                        help='include optional model-specific IPA phone labels in JSON output')
+    parser.add_argument('--detect-quiet-pauses', action='store_true',
+                        help='prefer silence during sustained low-energy audio pauses')
     args = parser.parse_args(argv)
     try:
         default_engine, engine_overrides = parse_g2p_engines(args.g2p_engine)
@@ -551,10 +816,15 @@ def main(argv=None):
     import sys
     use_cli_runtime('kaldi_rust.codeswitch', sys.argv[1:] if argv is None else argv)
     try:
+        align_kwargs = dict(acoustic_scale=args.acoustic_scale, en_frame_bias=args.en_frame_bias,
+                            g2p_engine=g2p_config)
+        if args.ipa:
+            align_kwargs['include_ipa'] = True
+        if args.detect_quiet_pauses:
+            align_kwargs['detect_quiet_pauses'] = True
         result = align_words(args.audio, json.loads(args.transcript.read_text(encoding='utf8')),
                              dict(ko=args.ko_model, en=args.en_model),
-                             dict(ko=args.ko_dict, en=args.en_dict), acoustic_scale=args.acoustic_scale,
-                             en_frame_bias=args.en_frame_bias, g2p_engine=g2p_config)
+                             dict(ko=args.ko_dict, en=args.en_dict), **align_kwargs)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=args.output.parent) as staging:
             tmp = Path(staging) / 'alignment.json'

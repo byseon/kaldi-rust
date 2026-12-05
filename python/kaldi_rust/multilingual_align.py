@@ -133,7 +133,36 @@ def generate_oovs(lang, words, *, models, overrides):
     return generate_mfa_oovs(lang, words, models=models, overrides=overrides)
 
 
-def write_textgrid(result, path):
+def _has_ipa_output(result):
+    return any(
+        'phone_model' in word or any('ipa' in phone for phone in word.get('phones', ()))
+        for word in result['words']
+    )
+
+
+def _format_ipa_tier_label(phone):
+    """Render one phone's IPA tier label preserving a 1-to-1 phone interval.
+
+    Representable phones use their NFC ``ipa`` string. Unrepresentable phones
+    (``ipa is None``, including silence ``sil``, special symbols such as
+    ``spn``/``<eps>``, unknown phones, or phones from an unknown acoustic model)
+    are rendered visibly as ``⟨raw⟩`` so no interval is dropped or merged.
+    """
+    ipa = phone.get('ipa')
+    if ipa:
+        import unicodedata
+        return unicodedata.normalize('NFC', ipa)
+    return f'⟨{phone["phone"]}⟩'
+
+
+def write_textgrid(result, path, *, include_ipa=None):
+    """Write a Praat TextGrid with words, phones, language, and optional phones_ipa tiers.
+
+    When ``include_ipa`` is ``None`` (the default), the ``phones_ipa`` tier is
+    included only if ``result`` carries IPA annotations, preserving the default
+    three-tier TextGrid byte-for-byte. Inter-word ``silence`` intervals remain
+    blank gaps across all tiers.
+    """
     from praatio import textgrid
 
     duration = result['duration']
@@ -144,6 +173,12 @@ def write_textgrid(result, path):
         'phones': [(p['start'], p['end'], p['phone']) for w in words for p in w['phones']],
         'language': [(w['start'], w['end'], w['lang']) for w in words],
     }
+    emit_ipa = _has_ipa_output(result) if include_ipa is None else bool(include_ipa)
+    if emit_ipa:
+        tiers['phones_ipa'] = [
+            (p['start'], p['end'], _format_ipa_tier_label(p))
+            for w in words for p in w['phones']
+        ]
     for name, entries in tiers.items():
         grid.addTier(textgrid.IntervalTier(name, entries, 0, duration))
     grid.save(str(path), format='long_textgrid', includeBlankSpaces=True)
@@ -232,6 +267,10 @@ def main(argv=None):
                              '(repeatable; e.g. fr=espeak-ng,es=epitran,ko=g2pk2): mfa, espeak-ng, g2pk2, epitran')
     parser.add_argument('--g2p-voice', action='append', default=[], metavar='LANG=VOICE',
                         help='override the external G2P voice or language/script code for this tag')
+    parser.add_argument('--ipa', action='store_true',
+                        help='include optional model-specific IPA labels (JSON fields and TextGrid phones_ipa tier)')
+    parser.add_argument('--detect-quiet-pauses', action='store_true',
+                        help='prefer silence during sustained low-energy audio pauses')
     args = parser.parse_args(argv)
     paths = (args.audio, args.transcript, args.output)
     if (args.batch and any(paths)) or (not args.batch and not all(paths)):
@@ -262,11 +301,16 @@ def main(argv=None):
         if overrides.keys() - models.keys():
             raise ValueError('G2P supplied for unknown tag: ' + ', '.join(sorted(overrides.keys() - models.keys())))
         generate = partial(generate_oovs, models=models, overrides=overrides)
+        align_kwargs = {'score_candidates': False}
+        if args.ipa:
+            align_kwargs['include_ipa'] = True
+        if args.detect_quiet_pauses:
+            align_kwargs['detect_quiet_pauses'] = True
         with alignment_session(vocabulary, models, dictionaries, generate_oovs=generate,
                                g2p_engine=g2p_config.for_tags(models.keys())) as align:
             for audio, words, output in jobs:
                 try:
-                    write_result(align(audio, words, score_candidates=False), output)
+                    write_result(align(audio, words, **align_kwargs), output)
                 except (OSError, ValueError, ImportError, RuntimeError) as exc:
                     raise ValueError(f'{audio}: {exc}') from exc
     except (OSError, ValueError, ImportError, RuntimeError) as exc:
