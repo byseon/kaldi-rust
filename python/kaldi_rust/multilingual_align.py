@@ -269,6 +269,8 @@ def main(argv=None):
                         help='override the external G2P voice or language/script code for this tag')
     parser.add_argument('--ipa', action='store_true',
                         help='include optional model-specific IPA labels (JSON fields and TextGrid phones_ipa tier)')
+    parser.add_argument('--detect-quiet-pauses', action='store_true',
+                        help='prefer silence during sustained low-energy audio pauses')
     args = parser.parse_args(argv)
     paths = (args.audio, args.transcript, args.output)
     if (args.batch and any(paths)) or (not args.batch and not all(paths)):
@@ -302,6 +304,8 @@ def main(argv=None):
         align_kwargs = {'score_candidates': False}
         if args.ipa:
             align_kwargs['include_ipa'] = True
+        if args.detect_quiet_pauses:
+            align_kwargs['detect_quiet_pauses'] = True
         with alignment_session(vocabulary, models, dictionaries, generate_oovs=generate,
                                g2p_engine=g2p_config.for_tags(models.keys())) as align:
             for audio, words, output in jobs:

@@ -531,7 +531,8 @@ def alignment_session(words, models, dictionaries=None, *, generate_oovs=_DEFAUL
 
 def align_words(audio, words, models, dictionaries=None, *, acoustic_scale=0.1, en_frame_bias=0.0,
                 score_candidates=True, g2p_engine=None, g2p_engines=None, g2p_voices=None,
-                g2p_models=None, generate_oovs=_DEFAULT_G2P, include_ipa=False):
+                g2p_models=None, generate_oovs=_DEFAULT_G2P, include_ipa=False,
+                detect_quiet_pauses=False):
     """Align tagged words using language-keyed MFA archives, optionally scoring candidates."""
     with alignment_session(words, models, dictionaries, generate_oovs=generate_oovs,
                            g2p_engine=g2p_engine, g2p_engines=g2p_engines,
@@ -540,6 +541,8 @@ def align_words(audio, words, models, dictionaries=None, *, acoustic_scale=0.1, 
                       score_candidates=score_candidates)
         if include_ipa:
             kwargs['include_ipa'] = True
+        if detect_quiet_pauses:
+            kwargs['detect_quiet_pauses'] = True
         return align(audio, words, **kwargs)
 
 
@@ -614,10 +617,70 @@ def _viterbi_scores(raw, columns, banks, *, en_frame_bias=0.0):
     return scores
 
 
+def _quiet_pause_scores(joint, wave, frame_shift, graph, *, acoustic_scale):
+    import numpy as np
+
+    if not math.isfinite(acoustic_scale) or acoustic_scale <= 0:
+        raise ValueError('expected a positive finite acoustic scale')
+    if joint.ndim != 2 or joint.size == 0 or not math.isfinite(frame_shift) or frame_shift <= 0:
+        return joint
+    pause_cols = set()
+    word_cols = set()
+    for col, label in zip(graph.pdf_columns, graph.labels, strict=True):
+        (pause_cols if label.word is None else word_cols).add(col)
+    silence_cols = np.asarray(sorted(pause_cols - word_cols), dtype=np.intp)
+    if silence_cols.size == 0:
+        return joint
+    samples = np.asarray(wave, dtype=np.float64)
+    if samples.ndim != 1 or samples.size == 0:
+        return joint
+    n_frames = joint.shape[0]
+    edges = np.clip(
+        np.round(np.arange(n_frames + 1, dtype=np.float64) * frame_shift * 16000.0).astype(np.int64),
+        0, len(samples),
+    )
+    starts, ends = edges[:-1], edges[1:]
+    widths = ends - starts
+    valid = widths > 0
+    if not np.any(valid):
+        return joint
+    cumsum = np.empty(len(samples) + 1, dtype=np.float64)
+    cumsum[0] = 0.0
+    np.cumsum(samples * samples, out=cumsum[1:])
+    energy = (cumsum[ends[valid]] - cumsum[starts[valid]]) / widths[valid]
+    db = 10.0 * np.log10(np.maximum(energy, 1e-12))
+    threshold = min(float(np.percentile(db, 10)) + 6.0, float(np.percentile(db, 95)) - 27.0)
+    quiet = np.zeros(n_frames, dtype=bool)
+    quiet[valid] = db < threshold
+    changes = np.diff(np.pad(quiet.astype(np.int8), 1))
+    run_starts = np.flatnonzero(changes == 1)
+    run_ends = np.flatnonzero(changes == -1)
+    keep = (run_ends - run_starts) * frame_shift >= 0.20 - 1e-12
+    if not np.any(keep):
+        return joint
+    mask = np.zeros(n_frames, dtype=bool)
+    for start, end in zip(run_starts[keep], run_ends[keep]):
+        mask[start:end] = True
+    quiet_rows = np.flatnonzero(mask)
+    best_all = np.max(joint[quiet_rows], axis=1)
+    best_sil = np.max(joint[quiet_rows[:, None], silence_cols], axis=1)
+    eligible = np.isfinite(best_all) & np.isfinite(best_sil)
+    if not np.any(eligible):
+        return joint
+    bonus = np.maximum(0.0, best_all[eligible] - best_sil[eligible] + math.log(2.0) / acoustic_scale)
+    finite_bonus = np.isfinite(bonus)
+    if not np.any(finite_bonus):
+        return joint
+    rows = quiet_rows[eligible][finite_bonus]
+    scores = joint.astype(np.float64, copy=True)
+    scores[rows[:, None], silence_cols] += bonus[finite_bonus, None]
+    return scores
+
+
 def _align_recording(audio, words, *, language_models, entries, entry_sources=None,
                      g2p_config=None, model_paths=None, model_keys=None, span_cache=None,
                      phone_model_cache=None, acoustic_scale=0.1, en_frame_bias=0.0,
-                     score_candidates=True, include_ipa=False):
+                     score_candidates=True, include_ipa=False, detect_quiet_pauses=False):
     if not math.isfinite(acoustic_scale) or acoustic_scale <= 0 or not math.isfinite(en_frame_bias):
         raise ValueError('expected a positive finite acoustic scale and finite English frame bias')
     _validate(words)
@@ -637,6 +700,9 @@ def _align_recording(audio, words, *, language_models, entries, entry_sources=No
 
     raw, frame_shift, features = _acoustics(segment, graph, banks, retain_features=score_candidates)
     joint = _viterbi_scores(raw, graph.columns, banks, en_frame_bias=en_frame_bias)
+    if detect_quiet_pauses:
+        joint = _quiet_pause_scores(joint, segment.wave, frame_shift, graph,
+                                    acoustic_scale=acoustic_scale)
     fst = '\n'.join(graph.lines)
     path, total = _native.viterbi_align(fst, graph.pdf_columns, joint.tolist(),
                                        acoustic_scale=acoustic_scale, beam=math.inf)
@@ -714,6 +780,8 @@ def main(argv=None):
                         help='override the external G2P voice or language/script code for this tag')
     parser.add_argument('--ipa', action='store_true',
                         help='include optional model-specific IPA phone labels in JSON output')
+    parser.add_argument('--detect-quiet-pauses', action='store_true',
+                        help='prefer silence during sustained low-energy audio pauses')
     args = parser.parse_args(argv)
     try:
         default_engine, engine_overrides = parse_g2p_engines(args.g2p_engine)
@@ -735,6 +803,8 @@ def main(argv=None):
                             g2p_engine=g2p_config)
         if args.ipa:
             align_kwargs['include_ipa'] = True
+        if args.detect_quiet_pauses:
+            align_kwargs['detect_quiet_pauses'] = True
         result = align_words(args.audio, json.loads(args.transcript.read_text(encoding='utf8')),
                              dict(ko=args.ko_model, en=args.en_model),
                              dict(ko=args.ko_dict, en=args.en_dict), **align_kwargs)

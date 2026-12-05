@@ -427,3 +427,21 @@ Path("tagged.txt").write_text(" ".join(line for _, line in clips), encoding="utf
 ```
 
 </details>
+
+### Single-speaker greetings and long pauses
+
+The public video below shows one speaker greeting viewers in 50 languages. The complete audio was resampled to 16 kHz and aligned in one run. The input supplied seven native target models, the original sequence of greetings, and approximate pronunciations in the English acoustic model for the 43 other greetings. No video timestamps were passed to the decoder. This tests a sequence of isolated words with pauses. The source does not document whether its producer edited any takes. [Original video and greeting sequence](https://www.youtube.com/watch?v=ygqRyEme9HE)
+
+For recordings with long, quiet gaps, pass `--detect-quiet-pauses` to the multilingual aligner. It measures energy on the recording timeline and favors pause states during sustained low-energy runs of at least 200 ms. Word and pronunciation constraints continue to apply. This is an optional adjustment for audio in which pauses stand out above the background variation.
+
+| Target | Word | Start (s) | End (s) |
+| --- | --- | ---: | ---: |
+| `ko` | 안녕하세요 | 0.54 | 1.18 |
+| `en` | hello | 1.80 | 2.20 |
+| `ja` | こんにちは | 2.91 | 3.48 |
+| `es` | hola | 7.64 | 8.01 |
+| `it` | ciao | 12.09 | 12.46 |
+| `fr` | bonjour | 17.94 | 18.23 |
+| `zh` | 你好 | 28.49 | 28.84 |
+
+All seven word midpoints fell on the corresponding on-screen language cards. The 39 target phone intervals agreed across JSON and Praat. For Italian *ciao*, the default run placed the final vowel through 13.23 s, extending into a quiet gap. With pause detection the vowel ended at 12.46 s. The video supplies independent word labels but no human phone-boundary annotations.
