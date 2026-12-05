@@ -125,7 +125,7 @@ class MultilingualAlignmentTest(unittest.TestCase):
                 lexicon.write_text(text + '\n')
                 args.extend(['--model', f'{lang}={archive}', '--dict', f'{lang}={lexicon}'])
             output = root / 'mix.json'
-            with patch('kaldi_rust.codeswitch._rank_candidates', side_effect=AssertionError('rescoring')):
+            with patch('kaldi_rust.codeswitch._score_candidates', side_effect=AssertionError('rescoring')):
                 main([str(wav), str(transcript), str(output), *args])
             result = json.loads(output.read_text())
             self.assertEqual(set(result), {'duration', 'frame_shift', 'frames', 'words', 'silence'})

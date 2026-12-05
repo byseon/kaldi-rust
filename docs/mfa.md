@@ -90,7 +90,7 @@ Explicit `--model LANG=PATH` and `--dict LANG=PATH` take priority for that tag. 
 
 Tags apply across newlines until the next tag. With a single explicit `--model`, plain text works too. Supply dictionary tokens separated by whitespace for scripts without spaces. Tags can also touch a word, e.g. `[en]meeting[ko]을`, to switch at a suffix. The parser trims common sentence punctuation such as commas, periods and question marks at token edges. Out-of-dictionary forms use the installed G2P. To supply a specific pronunciation, use the per-word JSON format below. Tag with the model that represents the spoken pronunciation, including for loanwords.
 
-Use `.TextGrid` for word, phone and language tiers in Praat (pauses are blank). Use `.json` for frame and second offsets, language-tagged words, their phones and separate silence intervals. Both outputs use one Viterbi alignment. Dictionary variants compete during alignment and no candidate forward scores are computed. Python callers can request the same result with `codeswitch.align_words(audio, words, models, dictionaries, score_candidates=False)`.
+Use `.TextGrid` for word, phone and language tiers in Praat (pauses are blank). Use `.json` for frame and second offsets, language-tagged words, their phones and separate silence intervals. Both outputs use one Viterbi alignment. By default, dictionary variants compete during alignment and no candidate forward scores are computed; Python callers can request the same unscored result with `codeswitch.align_words(audio, words, models, dictionaries, score_candidates=False)`. To opt in to fixed-interval word and phone pronunciation scoring on `.json` output, pass `--score-candidates` or `--candidate-weighting uniform|prior` ([Opt-in pronunciation scoring](#opt-in-pronunciation-scoring)).
 
 For multiple recordings, run `kaldi-rust-multilingual-align --batch recordings.jsonl`. The manifest supplies one audio, transcript or inline text, and output path per row. The process shares the loaded acoustic models and dictionary entries across recordings. [Batch example](../README.md#batch-alignment)
 
@@ -266,16 +266,17 @@ The same eight-word Korean input produced six eSpeak word groups. The CLI reject
 ```sh
 uv run kaldi-rust-codeswitch-align recording.wav words.json result.json \
   --ko-model korean_mfa.zip --ko-dict korean_mfa.dict \
-  --en-model english_us_arpa.zip --en-dict english_us_arpa.dict
+  --en-model english_us_arpa.zip --en-dict english_us_arpa.dict \
+  --candidate-weighting uniform
 ```
 
 A dictionary with the same basename beside its model is discovered automatically (for example, `korean_mfa.zip` and `korean_mfa.dict`). A language can also get all of its pronunciations directly from the transcript. By default all listed dictionary pronunciations compete using their pronunciation weights. Per-token `pronunciations` replaces the dictionary entry with equally weighted alternatives and also handles out-of-vocabulary forms. Use the exact dictionary phone symbols. For switches inside a whitespace-delimited token, supply separately tagged lexical units.
 
 The aligner extracts full-recording features with each speaker-independent MFA model. Both models use the same frame shift. It compiles the allowed HMM paths with their own context tree, transition probabilities and GMM pdfs. It preserves neighboring phone context within a language, resets context across languages, and allows a pause at each word boundary. A pause uses the preceding language's silence model, or the first language's model at onset. The current graph uses equal pause/skip entry weights. Pronunciation scores and output intervals use half-open frame spans. Times are in seconds from the start of the file.
 
-- **Alignment.** One Viterbi search covers the recording. Each word contains its model language, aligned phone intervals, and the zero-based index of the selected dictionary or supplied candidate. Optional silence intervals appear separately. The default acoustic scale is 0.1. A relative English likelihood offset can be supplied via `--en-frame-bias` if calibrated on annotated switch boundaries. The default is zero.
-- **Word scores.** On the chosen word interval, the forward algorithm sums all HMM paths for each candidate with the same external phone context. `forward_log_score` uses unscaled acoustic log likelihoods and trained HMM transition probabilities. `delta_from_best` subtracts the best candidate's score on that interval. Neither score includes dictionary priors, alignment bias, or human-rating calibration. An impossible candidate has JSON `null` for both scores.
-- **Phone scores.** Optional `phone_alternatives` requests a second comparison on the selected phone's own interval, with its neighbors and word position held fixed. In the example above, each aligned `T` in *get* receives forward scores for `T` and `D` under the English model. The request does not change which pronunciation wins the word alignment.
+- **Alignment.** One Viterbi search covers the recording. Each word contains its model language, aligned phone intervals, and the zero-based index (`aligned_candidate`) of the selected dictionary or supplied candidate. Optional silence intervals appear separately. The default acoustic scale is 0.1. A relative English likelihood offset can be supplied via `--en-frame-bias` if calibrated on annotated switch boundaries. The default is zero.
+- **Word scores.** On the chosen word interval, the forward algorithm sums all HMM paths for each deduplicated candidate with the same external phone context. Each candidate keeps raw `forward_log_score` (unscaled acoustic log likelihoods plus trained HMM transition log probabilities), raw `delta_from_best` (unweighted difference from the best finite candidate), and stored `prior`, and adds `relative_probability` and `gop`. Each word interval also reports `frame_count`, `candidate_weighting` (`uniform` by default, or `prior` via `--candidate-weighting prior`), and `comparison_status`.
+- **Phone scores.** Every aligned phone is scored on its own fixed interval with its neighbors and word position held fixed. When `phone_alternatives` is supplied (for example, `T` vs `D` in *get*), the aligned phone appears first in `candidates` followed by the declared competitors; phones without `phone_alternatives` are still scored as singletons (`comparison_status: "no_competitor"`, `relative_probability: 1.0`, `gop: null`). Phone intervals always report `"candidate_weighting": "uniform"` because phones have no supplied priors. Phone scoring does not change which pronunciation wins the word alignment. See [Opt-in pronunciation scoring](#opt-in-pronunciation-scoring) for formulas, edge cases, and interpretation limits.
 
 The example transcript corresponds to HiKE test row 30, ID `26894647-2302-418f-92b9-8824498b3d34`, revision `255609b24005e1fcce3f8b3a452260aaf2872cc9`. HiKE provides recordings and transcripts for Korean–English ASR. The word language tags and out-of-dictionary pronunciation in this example were supplied for the alignment. [HiKE dataset](https://huggingface.co/datasets/thetaone-ai/HiKE) · [Korean model](https://github.com/MontrealCorpusTools/mfa-models/releases/tag/acoustic-korean_mfa-v3.0.0) · [English ARPA model](https://github.com/MontrealCorpusTools/mfa-models/releases/tag/acoustic-english_us_arpa-v3.0.0)
 
@@ -445,3 +446,31 @@ For recordings with long, quiet gaps, pass `--detect-quiet-pauses` to the multil
 | `zh` | 你好 | 28.49 | 28.84 |
 
 All seven word midpoints fell on the corresponding on-screen language cards. The 39 target phone intervals agreed across JSON and Praat. For Italian *ciao*, the default run placed the final vowel through 13.23 s, extending into a quiet gap. With pause detection the vowel ended at 12.46 s. The video supplies independent word labels but no human phone-boundary annotations.
+
+## Opt-in pronunciation scoring
+
+Use `--score-candidates` with JSON output to compare pronunciations on the word and phone intervals chosen by the aligner. For example, save this transcript as `words.json` to compare two pronunciations of *read* and contrast the vowels on the aligned phone interval.
+
+```json
+[{"lang":"en","word":"read","pronunciations":["R IY1 D","R EH1 D"],"phone_alternatives":{"IY1":["EH1"],"EH1":["IY1"]}}]
+```
+
+```sh
+uv run kaldi-rust-multilingual-align recording.wav words.json scores.json --score-candidates
+```
+
+Each scored word and phone records its `frame_count`, `candidate_weighting`, `comparison_status`, and ordered `candidates`. For a word, `aligned_candidate` identifies the chosen pronunciation. For a phone, the aligned phone comes first. Word candidates come from the dictionary, G2P, or explicit pronunciations. To compare a phone with another phone, supply that competitor in `phone_alternatives`. The same JSON format works for every row of a scored batch.
+
+For candidate *i*, let *fᵢ* be its unscaled acoustic and HMM transition forward log-score on the fixed interval. The default `uniform` weighting gives each candidate weight 1. Passing `--candidate-weighting prior` enables scoring and uses each stored dictionary pronunciation weight once for word probabilities. Phone probabilities always use equal weights. The weighting option affects only the comparison on the already aligned frames.
+
+- **Relative probability** is the softmax of `fᵢ + ln(weightᵢ)` over the supplied candidates.
+- **GOP** is `(fᵢ − best_f) / frame_count`, in natural-log units per frame. The best score includes the candidate itself and uses unweighted forward scores. The word calculation uses its entire pronunciation on the word interval.
+- Both scores depend on which competitors you supply. Human-rating calibration requires separate evaluation.
+
+| Finite candidates | `comparison_status` | Relative probability | GOP |
+| --- | --- | --- | --- |
+| Two or more | `comparable` | Sums to 1, impossible candidates receive 0 | Best is 0. Impossible candidates and zero-frame intervals receive `null`. |
+| One | `no_competitor` | 1 for the feasible candidate, 0 for others | `null` |
+| Zero | `no_finite_candidates` | `null` | `null` |
+
+In Python, `codeswitch.align_words(..., score_candidates=True, candidate_weighting="uniform")` uses the same scoring path. Both this API and `kaldi-rust-codeswitch-align` enable scoring by default. The multilingual CLI enables scoring on request. For a reproducible comparison with expert annotations, see the [SpeechOcean762 evaluation instructions](../tools/README.md).
