@@ -178,7 +178,7 @@ The same default engine, per-tag override, voice selection, precedence rules, an
   - **Explicit external engine (`espeak-ng`, `g2pk2`, or `epitran`):** Every non-manual token of that tag uses the selected external engine, even if the word is in a dictionary. Dictionary lookup is bypassed and no dictionary file is needed for that tag (for example, no Spanish dictionary is needed with `espeak-ng` or `epitran`).
 - **Span processing and word boundaries:** External engines process contiguous same-tag non-manual text as a sentence/span while preserving input word order and word boundaries for alignment timestamps. Spans break at recording boundaries, language-tag changes, and tokens with explicit manual pronunciations. If span output produces ambiguous or mismatched word boundaries, alignment fails with an explicit error.
 - **Native MFA phone normalization and limits:** External IPA or Hangul outputs are normalized to the target acoustic model's native MFA phone alphabet (such as `french_mfa`, `spanish_mfa`, or `korean_mfa`) so that model can score them. This normalization does not create a universal IPA alphabet and does not erase alternate pronunciations—explicit per-token alternatives (and dictionary variants on default `mfa` tags) remain intact, and symbol mapping does not eliminate speaker pronunciation variation. Selecting an external G2P engine does not by itself solve forced-alignment timing accuracy, which still depends on the acoustic model, speaking variation, acoustic scaling, and cross-language weighting. Unknown engine names, missing optional extras, unsupported language–script combinations, or symbols that cannot be mapped to the target acoustic model's phone inventory fail with an error naming the tag, word, or symbol.
-- **Outputs:** `.TextGrid` output keeps the backward-compatible `words`, `phones`, and `language` tiers unchanged. `.json` output records a per-word `pronunciation_source` field with one of the literal values `explicit`, `dictionary`, `mfa`, `espeak-ng`, `g2pk2`, or `epitran`.
+- **Outputs:** By default, `.TextGrid` output keeps the backward-compatible `words`, `phones`, and `language` tiers unchanged; passing `--ipa` adds a `phones_ipa` tier while preserving those tiers ([Optional IPA display](#optional-ipa-display)). `.json` output records a per-word `pronunciation_source` field with one of the literal values `explicit`, `dictionary`, `mfa`, `espeak-ng`, `g2pk2`, or `epitran`, and adds IPA fields only when `--ipa` is passed.
 
 #### Examples
 
@@ -278,3 +278,46 @@ The aligner extracts full-recording features with each speaker-independent MFA m
 - **Phone scores.** Optional `phone_alternatives` requests a second comparison on the selected phone's own interval, with its neighbors and word position held fixed. In the example above, each aligned `T` in *get* receives forward scores for `T` and `D` under the English model. The request does not change which pronunciation wins the word alignment.
 
 The example transcript corresponds to HiKE test row 30, ID `26894647-2302-418f-92b9-8824498b3d34`, revision `255609b24005e1fcce3f8b3a452260aaf2872cc9`. HiKE provides recordings and transcripts for Korean–English ASR. The word language tags and out-of-dictionary pronunciation in this example were supplied for the alignment. [HiKE dataset](https://huggingface.co/datasets/thetaone-ai/HiKE) · [Korean model](https://github.com/MontrealCorpusTools/mfa-models/releases/tag/acoustic-korean_mfa-v3.0.0) · [English ARPA model](https://github.com/MontrealCorpusTools/mfa-models/releases/tag/acoustic-english_us_arpa-v3.0.0)
+
+## Optional IPA display
+
+`kaldi-rust-multilingual-align` supports an optional `--ipa` flag for tagged transcripts in builds that include this feature. It uses the same MFA runtime and optional G2P extras as the alignment command. [Per-language G2P engines](#per-language-g2p-engines)
+
+IPA conversion is a one-to-one display step applied after forced alignment. Alignment still runs on each acoustic model's native phone inventory, so word and phone boundaries, frame spans, and native phone symbols are unchanged whether or not `--ipa` is passed. Omitting `--ipa` preserves the default outputs.
+
+```sh
+# Tagged transcript with default MFA workflow (TextGrid)
+printf '%s\n' '[ko] 안녕 [en] hello [fr] bonjour' > transcript.txt
+uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid --ipa
+
+# Four-language tagged transcript with comma-separated --g2p-engine (JSON)
+printf '%s\n' '[en] brother [fr] bonjour [es] hola [ko] 안녕' > mixed.txt
+uv run kaldi-rust-multilingual-align recording.wav mixed.txt result.json \
+  --g2p-engine fr=espeak-ng,es=epitran,ko=g2pk2 \
+  --ipa
+```
+
+The aligner matches the loaded speech phone inventory against the tables below after Unicode NFC normalization. Renaming a model or sharing it across transcript tags preserves its mapping.
+
+| Matched inventory | Post-alignment IPA display |
+| --- | --- |
+| `english_us_arpa` | One-to-one ARPAbet-to-IPA mapping with lexical stress displayed directly on the vowel interval (for example, `AH0` → `ə`, `AH1` → `ˈʌ`). |
+| `french_mfa` | Native IPA phone symbols emitted in Unicode NFC. |
+| `spanish_mfa` | Native IPA phone symbols emitted in Unicode NFC. |
+| `korean_mfa` | Native IPA phone symbols emitted in Unicode NFC. |
+| Unrecognized inventory | JSON records a null inventory ID and null IPA labels. The source phone labels remain available. |
+
+- **JSON (`.json`):** Each word entry includes the matched inventory ID in `phone_model`, and each phone entry keeps its raw `phone` symbol alongside `ipa`. For unknown phones, special symbols (such as `<eps>`, `sil`, and `spn`), or unrecognized inventories, `ipa` is `null` while `phone` retains the raw symbol.
+- **TextGrid (`.TextGrid`):** Keeps the existing `words`, `phones`, and `language` tiers unchanged and adds a `phones_ipa` tier on the same phone intervals. Unknown phones (including phones from unrecognized inventories) are displayed as `⟨raw⟩`, and inter-word silence intervals remain blank.
+
+**Verification on recorded speech.** In a fresh Python 3.12 uv project on Apple Silicon, the candidate wheel and the preceding G2P implementation produced identical default JSON for the recordings below. With IPA enabled, removing just the display fields recovered the same JSON, including every start and end frame. The Praat raw and IPA tiers also had identical interval boundaries.
+
+| Recording | G2P selection | Words | Phones |
+| --- | --- | ---: | ---: |
+| LibriSpeech `1272-135031-0012` | English dictionary | 5 | 15 |
+| FLEURS French | eSpeak NG | 23 | 74 |
+| FLEURS Spanish | Epitran | 34 | 159 |
+| FLEURS Korean | g2pK2 | 8 | 48 |
+| HiKE test row 20, “here is your change 감사합니다” | English dictionary, Korean g2pK2 | 5 | 24 |
+
+In a separate 27.96-second WAV constructed by joining the three FLEURS recordings, the single option `--g2p-engine fr=espeak-ng,es=epitran,ko=g2pk2` preserved all 65 word intervals and 281 phone intervals when IPA was enabled. These checks measure boundary preservation. [FLEURS](https://huggingface.co/datasets/google/fleurs/tree/70bb2e84b976b7e960aa89f1c648e09c59f894dd) · [HiKE](https://huggingface.co/datasets/thetaone-ai/HiKE/tree/255609b24005e1fcce3f8b3a452260aaf2872cc9)

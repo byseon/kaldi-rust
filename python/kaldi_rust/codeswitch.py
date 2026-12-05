@@ -100,6 +100,9 @@ def _validate(words):
 
 
 
+_UNRESOLVED_PHONE_MODEL = object()
+
+
 class LanguageModel:
     def __init__(self, path, root):
         from montreal_forced_aligner.models import AcousticModel
@@ -111,8 +114,18 @@ class LanguageModel:
         self.silence = self.params['optional_silence_phone']
         table = (self.archive.directory / 'phones.txt').read_text(encoding='utf8')
         self.symbols = {name: int(idx) for name, idx in (line.split() for line in table.splitlines() if line)}
+        self._phone_model = _UNRESOLVED_PHONE_MODEL
         self.hmm = _native._PronunciationHmm(self.archive.tree_path.read_bytes(),
                                              self.archive.alignment_model_path.read_bytes())
+
+    def resolve_phone_model(self):
+        cached = getattr(self, '_phone_model', _UNRESOLVED_PHONE_MODEL)
+        if cached is _UNRESOLVED_PHONE_MODEL:
+            from . import ipa
+
+            cached = ipa.resolve_phone_model(getattr(self, 'symbols', None))
+            self._phone_model = cached
+        return cached
 
     def candidate(self, phones, prior, silence=False):
         names = phones
@@ -416,6 +429,7 @@ def alignment_session(words, models, dictionaries=None, *, generate_oovs=_DEFAUL
     model_paths = {lang: Path(models[lang]) for lang in languages}
     model_keys = {lang: path.resolve() for lang, path in model_paths.items()}
     span_cache = {}
+    phone_model_cache = {}
     with tempfile.TemporaryDirectory() as staging:
         loaded = {}
         banks = {}
@@ -427,23 +441,70 @@ def alignment_session(words, models, dictionaries=None, *, generate_oovs=_DEFAUL
             banks[lang] = loaded[key]
         yield partial(_align_recording, language_models=banks, entries=entries,
                       entry_sources=entry_sources, g2p_config=config,
-                      model_paths=model_paths, model_keys=model_keys, span_cache=span_cache)
+                      model_paths=model_paths, model_keys=model_keys, span_cache=span_cache,
+                      phone_model_cache=phone_model_cache)
 
 
 def align_words(audio, words, models, dictionaries=None, *, acoustic_scale=0.1, en_frame_bias=0.0,
                 score_candidates=True, g2p_engine=None, g2p_engines=None, g2p_voices=None,
-                g2p_models=None, generate_oovs=_DEFAULT_G2P):
+                g2p_models=None, generate_oovs=_DEFAULT_G2P, include_ipa=False):
     """Align tagged words using language-keyed MFA archives, optionally scoring candidates."""
     with alignment_session(words, models, dictionaries, generate_oovs=generate_oovs,
                            g2p_engine=g2p_engine, g2p_engines=g2p_engines,
                            g2p_voices=g2p_voices, g2p_models=g2p_models) as align:
-        return align(audio, words, acoustic_scale=acoustic_scale, en_frame_bias=en_frame_bias,
-                     score_candidates=score_candidates)
+        kwargs = dict(acoustic_scale=acoustic_scale, en_frame_bias=en_frame_bias,
+                      score_candidates=score_candidates)
+        if include_ipa:
+            kwargs['include_ipa'] = True
+        return align(audio, words, **kwargs)
+
+
+def _resolve_bank_phone_model(bank, cache=None):
+    key = id(bank)
+    if cache is not None and key in cache:
+        return cache[key]
+    resolver = getattr(bank, 'resolve_phone_model', None)
+    if callable(resolver):
+        model_id = resolver()
+    else:
+        symbols = getattr(bank, 'symbols', None)
+        if symbols is None:
+            model_id = None
+        else:
+            from . import ipa
+
+            model_id = ipa.resolve_phone_model(symbols)
+    if cache is not None:
+        cache[key] = model_id
+    return model_id
+
+
+def _attach_ipa(result, phone_models):
+    """Attach optional model-specific IPA display fields once after alignment.
+
+    Each aligned word retains ``lang`` and raw ``phones`` and gains
+    ``phone_model`` (the canonical stock inventory ID, or ``None`` when there
+    is no exact stock inventory match). Each phone gains ``ipa`` from
+    :func:`kaldi_rust.ipa.phone_to_ipa` (NFC string or ``None`` for silence
+    ``sil``, special symbols such as ``spn``/``<eps>``, unknown phones, or
+    unmatched acoustic models). Inter-word ``silence`` entries and all
+    frame/time intervals are left untouched.
+    """
+    from .ipa import STOCK_MODELS, phone_to_ipa
+
+    for word in result['words']:
+        raw_model = phone_models[word['lang']]
+        model_name = raw_model if isinstance(raw_model, str) and raw_model in STOCK_MODELS else None
+        word['phone_model'] = model_name
+        for phone in word['phones']:
+            phone['ipa'] = phone_to_ipa(model_name, phone['phone'])
+    return result
 
 
 def _align_recording(audio, words, *, language_models, entries, entry_sources=None,
                      g2p_config=None, model_paths=None, model_keys=None, span_cache=None,
-                     acoustic_scale=0.1, en_frame_bias=0.0, score_candidates=True):
+                     phone_model_cache=None, acoustic_scale=0.1, en_frame_bias=0.0,
+                     score_candidates=True, include_ipa=False):
     if not math.isfinite(acoustic_scale) or acoustic_scale <= 0 or not math.isfinite(en_frame_bias):
         raise ValueError('expected a positive finite acoustic scale and finite English frame bias')
     _validate(words)
@@ -513,6 +574,13 @@ def _align_recording(audio, words, *, language_models, entries, entry_sources=No
     result = dict(duration=duration, frame_shift=frame_shift, frames=len(path), words=aligned, silence=silence)
     if score_candidates:
         result.update(viterbi_score=total, acoustic_scale=acoustic_scale, en_frame_bias=en_frame_bias)
+    if include_ipa:
+        cache = {} if phone_model_cache is None else phone_model_cache
+        phone_models = {
+            lang: _resolve_bank_phone_model(bank, cache)
+            for lang, bank in banks.items()
+        }
+        _attach_ipa(result, phone_models)
     return result
 
 
@@ -534,6 +602,8 @@ def main(argv=None):
                              '(repeatable; e.g. ko=g2pk2,en=mfa): mfa, espeak-ng, g2pk2, epitran')
     parser.add_argument('--g2p-voice', action='append', default=[], metavar='LANG=VOICE',
                         help='override the external G2P voice or language/script code for this tag')
+    parser.add_argument('--ipa', action='store_true',
+                        help='include optional model-specific IPA phone labels in JSON output')
     args = parser.parse_args(argv)
     try:
         default_engine, engine_overrides = parse_g2p_engines(args.g2p_engine)
@@ -551,10 +621,13 @@ def main(argv=None):
     import sys
     use_cli_runtime('kaldi_rust.codeswitch', sys.argv[1:] if argv is None else argv)
     try:
+        align_kwargs = dict(acoustic_scale=args.acoustic_scale, en_frame_bias=args.en_frame_bias,
+                            g2p_engine=g2p_config)
+        if args.ipa:
+            align_kwargs['include_ipa'] = True
         result = align_words(args.audio, json.loads(args.transcript.read_text(encoding='utf8')),
                              dict(ko=args.ko_model, en=args.en_model),
-                             dict(ko=args.ko_dict, en=args.en_dict), acoustic_scale=args.acoustic_scale,
-                             en_frame_bias=args.en_frame_bias, g2p_engine=g2p_config)
+                             dict(ko=args.ko_dict, en=args.en_dict), **align_kwargs)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=args.output.parent) as staging:
             tmp = Path(staging) / 'alignment.json'
