@@ -8,7 +8,7 @@ from typing import NamedTuple
 import re
 import tempfile
 
-from .codeswitch import _validate, alignment_session
+from .codeswitch import CANDIDATE_WEIGHTINGS, _validate, alignment_session
 from .g2p import (
     DICTIONARY_IDS,
     G2PConfig,
@@ -246,7 +246,10 @@ def write_result(result, output):
         if output.suffix.lower() == '.textgrid':
             write_textgrid(result, staged)
         else:
-            staged.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf8')
+            staged.write_text(
+                json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + '\n',
+                encoding='utf8',
+            )
         staged.replace(output)
 
 
@@ -271,11 +274,17 @@ def main(argv=None):
                         help='include optional model-specific IPA labels (JSON fields and TextGrid phones_ipa tier)')
     parser.add_argument('--detect-quiet-pauses', action='store_true',
                         help='prefer silence during sustained low-energy audio pauses')
+    parser.add_argument('--score-candidates', action='store_true',
+                        help='opt in to fixed-interval word and phone pronunciation scoring (.json output only)')
+    parser.add_argument('--candidate-weighting', choices=CANDIDATE_WEIGHTINGS, default=None,
+                        help='weighting for word candidate relative probabilities (uniform or prior; '
+                             'default uniform; implies --score-candidates; phones always use uniform weighting)')
     args = parser.parse_args(argv)
     paths = (args.audio, args.transcript, args.output)
     if (args.batch and any(paths)) or (not args.batch and not all(paths)):
         parser.error('supply AUDIO TRANSCRIPT OUTPUT or --batch MANIFEST.jsonl')
     try:
+        score_candidates = args.score_candidates or args.candidate_weighting is not None
         models = model_paths(args.model)
         dictionaries = model_paths(args.dictionaries)
         overrides = model_paths(args.g2p)
@@ -294,6 +303,14 @@ def main(argv=None):
             if args.output.suffix.lower() not in ('.textgrid', '.json'):
                 raise ValueError('output must end in .TextGrid or .json')
             jobs = [Job(args.audio, read_transcript(args.transcript, default_lang), args.output)]
+        if score_candidates:
+            non_json = [job.output for job in jobs if job.output.suffix.lower() != '.json']
+            if non_json:
+                listed = ', '.join(str(path) for path in non_json)
+                raise ValueError(
+                    'pronunciation scoring is only supported for .json output; '
+                    f'TextGrid export is not supported ({listed})'
+                )
         from .mfa_runtime import use_cli_runtime
         use_cli_runtime('kaldi_rust.multilingual_align', sys.argv[1:] if argv is None else argv)
         vocabulary = [word for job in jobs for word in job.words]
@@ -301,7 +318,9 @@ def main(argv=None):
         if overrides.keys() - models.keys():
             raise ValueError('G2P supplied for unknown tag: ' + ', '.join(sorted(overrides.keys() - models.keys())))
         generate = partial(generate_oovs, models=models, overrides=overrides)
-        align_kwargs = {'score_candidates': False}
+        align_kwargs = {'score_candidates': score_candidates}
+        if score_candidates:
+            align_kwargs['candidate_weighting'] = args.candidate_weighting or 'uniform'
         if args.ipa:
             align_kwargs['include_ipa'] = True
         if args.detect_quiet_pauses:

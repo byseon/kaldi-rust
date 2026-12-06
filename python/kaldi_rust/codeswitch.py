@@ -1,4 +1,12 @@
-"""Joint multilingual GMM-HMM alignment and optional fixed-interval pronunciation scoring."""
+"""Joint multilingual GMM-HMM alignment and optional fixed-interval pronunciation scoring.
+
+When candidate scoring is enabled, each aligned word and aligned phone is scored
+on its fixed Viterbi frame interval over its supplied competitor set (declared or
+dictionary word pronunciations; the aligned phone plus any declared
+``phone_alternatives``). Candidate ``relative_probability`` is a relative
+distribution within that supplied candidate set, not a calibrated pronunciation
+accuracy or human rating probability.
+"""
 import argparse
 from collections import defaultdict
 from contextlib import contextmanager
@@ -356,36 +364,171 @@ def _acoustics(segment, graph, banks, *, retain_features):
     return raw, step_seconds, features_by_language
 
 
-def _rank_candidates(candidates, hmms, columns, frames):
+CANDIDATE_WEIGHTINGS = ('uniform', 'prior')
+
+
+def _validate_candidate_weighting(candidate_weighting):
+    if not isinstance(candidate_weighting, str) or candidate_weighting not in CANDIDATE_WEIGHTINGS:
+        expected = ', '.join(repr(w) for w in CANDIDATE_WEIGHTINGS)
+        raise ValueError(f'candidate_weighting must be one of {expected}; got {candidate_weighting!r}')
+    return candidate_weighting
+
+
+def _finite_forward_score(value):
+    if value is None:
+        return None
+    if not isinstance(value, bool) and isinstance(value, (int, float)):
+        score = float(value)
+        if score == -math.inf:
+            return None
+        if math.isfinite(score):
+            return score
+    raise ValueError(f'expected finite float, -inf, or None forward_log_score; got {value!r}')
+
+
+def normalize_candidate_scores(candidates, frame_count, *, candidate_weighting='uniform'):
+    """Normalize candidate forward log-scores over a fixed frame interval.
+
+    Uses ``s_i = forward_log_score_i + ln(weight_i)`` over the supplied candidate
+    set, with ``weight_i = 1`` for ``'uniform'`` and ``weight_i = prior_i`` for
+    ``'prior'``, normalized by a max-shifted log-sum-exp softmax without precision
+    loss on the log posterior.
+
+    ``relative_probability`` is a relative distribution strictly within the
+    supplied competitor set and is NOT a calibrated pronunciation accuracy or
+    human rating probability.
+
+    ``gop`` is the natural-log-per-frame max-competitor baseline over the
+    declared candidates, ``(forward_log_score_i - best_forward) / frame_count``,
+    where ``best_forward`` is the maximum finite unweighted forward log-score
+    including self. It is independent of priors and is ``None`` when
+    ``frame_count <= 0``, the candidate is impossible, or fewer than two finite
+    candidates exist (``comparison_status != 'comparable'``).
+    """
+    weighting = _validate_candidate_weighting(candidate_weighting)
+    if isinstance(frame_count, bool) or not isinstance(frame_count, int):
+        raise ValueError(f'expected integer frame_count; got {frame_count!r}')
+
+    items = list(candidates)
+    raw_scores = [_finite_forward_score(c.get('forward_log_score')) for c in items]
+    if weighting == 'prior':
+        log_weights = [math.log(_positive_option(c.get('prior'), 'candidate prior weight')) for c in items]
+    else:
+        log_weights = [0.0] * len(items)
+
+    finite_indices = [i for i, score in enumerate(raw_scores) if score is not None]
+    if not finite_indices:
+        normalized = [
+            {
+                **c,
+                'forward_log_score': None,
+                'delta_from_best': None,
+                'relative_probability': None,
+                'gop': None,
+            }
+            for c in items
+        ]
+        return dict(
+            frame_count=frame_count,
+            candidate_weighting=weighting,
+            comparison_status='no_finite_candidates',
+            candidates=normalized,
+        )
+
+    best_forward = max(raw_scores[i] for i in finite_indices)
+    status = 'comparable' if len(finite_indices) >= 2 else 'no_competitor'
+
+    # Shift raw forward scores by best_forward before adding log weights, then
+    # shift by the maximum weighted offset before exponentiation so log
+    # posteriors stay accurate even at large negative log-likelihoods.
+    weighted_offsets = {
+        i: (raw_scores[i] - best_forward) + log_weights[i]
+        for i in finite_indices
+    }
+    max_idx = max(finite_indices, key=weighted_offsets.__getitem__)
+    max_weighted = weighted_offsets[max_idx]
+    shifted = {i: weighted_offsets[i] - max_weighted for i in finite_indices}
+    other_mass = math.fsum(math.exp(shifted[i]) for i in finite_indices if i != max_idx)
+    log_normalizer = math.log1p(other_mass)
+
+    normalized = []
+    for i, c in enumerate(items):
+        score = raw_scores[i]
+        if score is None:
+            normalized.append({
+                **c,
+                'forward_log_score': None,
+                'delta_from_best': None,
+                'relative_probability': 0.0,
+                'gop': None,
+            })
+        else:
+            delta = score - best_forward
+            prob = math.exp(shifted[i] - log_normalizer)
+            gop = delta / frame_count if status == 'comparable' and frame_count > 0 else None
+            normalized.append({
+                **c,
+                'forward_log_score': score,
+                'delta_from_best': delta,
+                'relative_probability': prob,
+                'gop': gop,
+            })
+
+    return dict(
+        frame_count=frame_count,
+        candidate_weighting=weighting,
+        comparison_status=status,
+        candidates=normalized,
+    )
+
+
+def _score_candidates(candidates, hmms, columns, frames, *, candidate_weighting='uniform'):
+    weighting = _validate_candidate_weighting(candidate_weighting)
     scored = []
     for variant, (final, edges) in zip(candidates, hmms, strict=True):
         arcs = [(s, d, pos, columns[pdf] if pdf >= 0 else -1, w) for s, d, pos, pdf, w in edges]
         score = forward_score(arcs, final, frames)
-        scored.append(dict(phones=list(variant.phones), prior=variant.prior,
-                           forward_log_score=score if math.isfinite(score) else None))
-    best = max(c['forward_log_score'] for c in scored if c['forward_log_score'] is not None)
-    for c in scored:
-        score = c['forward_log_score']
-        c['delta_from_best'] = None if score is None else score - best
-    return scored
+        scored.append(dict(
+            phones=list(variant.phones),
+            prior=variant.prior,
+            forward_log_score=score if math.isfinite(score) else None,
+        ))
+    return normalize_candidate_scores(scored, len(frames), candidate_weighting=weighting)
 
 
-def _score_phone(bank, variant, index, context, alternatives, features):
+def _rank_candidates(candidates, hmms, columns, frames, *, candidate_weighting='uniform'):
+    return _score_candidates(
+        candidates, hmms, columns, frames, candidate_weighting=candidate_weighting,
+    )['candidates']
+
+
+def _score_phone(bank, variant, index, context, alternatives, features, *, columns=None, raw_frames=None):
     left = variant.ids[index - 1] if index else context[0]
     right = variant.ids[index + 1] if index + 1 < len(variant.ids) else context[1]
     choices = []
     hmms = []
-    for name in dict.fromkeys([variant.phones[index], *alternatives]):
-        phones = list(variant.phones)
-        phones[index] = name
-        # Keep the phone's original word-position suffix when the model uses one.
-        phone_id = bank.candidate(tuple(phones), 1.).ids[index]
+    for name in dict.fromkeys([variant.phones[index], *(alternatives or ())]):
+        if name == variant.phones[index]:
+            phone_id = variant.ids[index]
+        else:
+            phones = list(variant.phones)
+            phones[index] = name
+            # Keep the phone's original word-position suffix when the model uses one.
+            phone_id = bank.candidate(tuple(phones), 1.).ids[index]
         choice = Candidate((name,), 1.0, (phone_id,))
         choices.append(choice)
         hmms.append(bank.hmm.compile(choice.ids, left, right))
     pdfs = sorted({pdf for _, arcs in hmms for _, _, _, pdf, _ in arcs if pdf >= 0})
-    frames = bank.hmm.scores(features.tolist(), pdfs)
-    return _rank_candidates(choices, hmms, {pdf: i for i, pdf in enumerate(pdfs)}, frames)
+    if columns is not None and raw_frames is not None and all(pdf in columns for pdf in pdfs):
+        score_columns, frames = columns, raw_frames
+    else:
+        score_columns = {pdf: i for i, pdf in enumerate(pdfs)}
+        feature_rows = features.tolist() if hasattr(features, 'tolist') else list(features)
+        frames = bank.hmm.scores(feature_rows, pdfs)
+    # Phone candidates have no supplied priors, so phones are always weighted uniformly.
+    return _score_candidates(
+        choices, hmms, score_columns, frames, candidate_weighting='uniform',
+    )
 
 
 _DEFAULT_G2P = object()
@@ -465,7 +608,9 @@ def _resolve_recording_variants(words, banks, entries, entry_sources, g2p_config
         model_path = model_paths.get(lang)
         model_name = model_path.name if model_path is not None else lang
         if 'pronunciations' in token:
-            prons = {tuple(s.split()): 1. for s in token['pronunciations']}
+            # Deduplicate identical explicit pronunciations in first-seen order
+            # so duplicate entries cannot distort candidate normalization.
+            prons = {tuple(s.split()): 1.0 for s in token['pronunciations']}
             source = 'explicit'
         else:
             key = word.lower()
@@ -547,15 +692,28 @@ def alignment_session(words, models, dictionaries=None, *, generate_oovs=_DEFAUL
 
 
 def align_words(audio, words, models, dictionaries=None, *, acoustic_scale=0.1, en_frame_bias=0.0,
-                score_candidates=True, g2p_engine=None, g2p_engines=None, g2p_voices=None,
-                g2p_models=None, generate_oovs=_DEFAULT_G2P, include_ipa=False,
-                detect_quiet_pauses=False):
-    """Align tagged words using language-keyed MFA archives, optionally scoring candidates."""
+                score_candidates=True, candidate_weighting='uniform', g2p_engine=None,
+                g2p_engines=None, g2p_voices=None, g2p_models=None, generate_oovs=_DEFAULT_G2P,
+                include_ipa=False, detect_quiet_pauses=False):
+    """Align tagged words using language-keyed MFA archives, optionally scoring candidates.
+
+    When ``score_candidates=True``, each aligned word and aligned phone receives
+    fixed-interval candidate scores over its supplied competitor set (declared or
+    dictionary word pronunciations; aligned phone plus any declared
+    ``phone_alternatives``). ``candidate_weighting`` selects ``'uniform'`` or
+    stored pronunciation ``'prior'`` weighting for words; phones always use
+    ``'uniform'`` weighting because phone priors are not supplied. Candidate
+    ``relative_probability`` is relative to the supplied competitor set and is
+    not a calibrated pronunciation accuracy probability.
+    """
+    candidate_weighting = _validate_candidate_weighting(candidate_weighting)
     with alignment_session(words, models, dictionaries, generate_oovs=generate_oovs,
                            g2p_engine=g2p_engine, g2p_engines=g2p_engines,
                            g2p_voices=g2p_voices, g2p_models=g2p_models) as align:
         kwargs = dict(acoustic_scale=acoustic_scale, en_frame_bias=en_frame_bias,
                       score_candidates=score_candidates)
+        if candidate_weighting != 'uniform':
+            kwargs['candidate_weighting'] = candidate_weighting
         if include_ipa:
             kwargs['include_ipa'] = True
         if detect_quiet_pauses:
@@ -697,9 +855,11 @@ def _quiet_pause_scores(joint, wave, frame_shift, graph, *, acoustic_scale):
 def _align_recording(audio, words, *, language_models, entries, entry_sources=None,
                      g2p_config=None, model_paths=None, model_keys=None, span_cache=None,
                      phone_model_cache=None, acoustic_scale=0.1, en_frame_bias=0.0,
-                     score_candidates=True, include_ipa=False, detect_quiet_pauses=False):
+                     score_candidates=True, candidate_weighting='uniform',
+                     include_ipa=False, detect_quiet_pauses=False):
     if not math.isfinite(acoustic_scale) or acoustic_scale <= 0 or not math.isfinite(en_frame_bias):
         raise ValueError('expected a positive finite acoustic scale and finite English frame bias')
+    candidate_weighting = _validate_candidate_weighting(candidate_weighting)
     _validate(words)
     missing = sorted({w['lang'] for w in words} - language_models.keys())
     if missing:
@@ -729,6 +889,11 @@ def _align_recording(audio, words, *, language_models, entries, entry_sources=No
         return dict(start_frame=start, end_frame=end, start=min(start * frame_shift, duration),
                     end=min(end * frame_shift, duration))
 
+    columns_by_lang = defaultdict(dict)
+    if score_candidates:
+        for (lang_key, pdf), col in graph.columns.items():
+            columns_by_lang[lang_key][pdf] = col
+
     aligned = []
     silence = []
     cursor = 0
@@ -744,14 +909,19 @@ def _align_recording(audio, words, *, language_models, entries, entry_sources=No
             phones = []
             selected = variants[word_idx][labels[0].candidate]
             context = labels[0].context
+            columns = columns_by_lang[lang] if score_candidates else None
+            lang_features = features[lang] if score_candidates else None
             for pos, frames in groupby(labels, key=lambda label: label.position):
                 phone_end = phone_start + sum(1 for _ in frames)
                 name = selected.phones[pos]
                 phone = dict(phone=name, **interval(phone_start, phone_end))
-                alternatives = token.get('phone_alternatives', {}).get(name)
-                if score_candidates and alternatives:
-                    phone['candidates'] = _score_phone(banks[lang], selected, pos, context, alternatives,
-                                                       features[lang][phone_start:phone_end])
+                if score_candidates:
+                    alternatives = token.get('phone_alternatives', {}).get(name) or ()
+                    phone.update(_score_phone(
+                        banks[lang], selected, pos, context, alternatives,
+                        lang_features[phone_start:phone_end],
+                        columns=columns, raw_frames=raw[phone_start:phone_end],
+                    ))
                 phones.append(phone)
                 phone_start = phone_end
             word = dict(word=token['word'], lang=lang, **interval(cursor, end), phones=phones,
@@ -759,9 +929,13 @@ def _align_recording(audio, words, *, language_models, entries, entry_sources=No
             if score_candidates:
                 choices = variants[word_idx]
                 hmms = [graph.hmms[lang, v.ids, context] for v in choices]
-                columns = {pdf: col for (l, pdf), col in graph.columns.items() if l == lang}
-                word.update(aligned_candidate=labels[0].candidate,
-                            candidates=_rank_candidates(choices, hmms, columns, raw[cursor:end]))
+                word.update(
+                    aligned_candidate=labels[0].candidate,
+                    **_score_candidates(
+                        choices, hmms, columns, raw[cursor:end],
+                        candidate_weighting=candidate_weighting,
+                    ),
+                )
             aligned.append(word)
         cursor = end
     result = dict(duration=duration, frame_shift=frame_shift, frames=len(path), words=aligned, silence=silence)
@@ -799,6 +973,14 @@ def main(argv=None):
                         help='include optional model-specific IPA phone labels in JSON output')
     parser.add_argument('--detect-quiet-pauses', action='store_true',
                         help='prefer silence during sustained low-energy audio pauses')
+    parser.add_argument(
+        '--candidate-weighting',
+        choices=CANDIDATE_WEIGHTINGS,
+        default=None,
+        help='word candidate weighting for relative_probability within the supplied candidate set '
+             '(uniform or prior; default: uniform; phone candidates always use uniform weighting; '
+             'relative_probability is not a calibrated accuracy probability)',
+    )
     args = parser.parse_args(argv)
     try:
         default_engine, engine_overrides = parse_g2p_engines(args.g2p_engine)
@@ -818,6 +1000,8 @@ def main(argv=None):
     try:
         align_kwargs = dict(acoustic_scale=args.acoustic_scale, en_frame_bias=args.en_frame_bias,
                             g2p_engine=g2p_config)
+        if args.candidate_weighting is not None:
+            align_kwargs['candidate_weighting'] = args.candidate_weighting
         if args.ipa:
             align_kwargs['include_ipa'] = True
         if args.detect_quiet_pauses:

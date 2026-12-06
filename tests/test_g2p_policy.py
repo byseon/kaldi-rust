@@ -199,7 +199,8 @@ def _cli_runtime(tree_bytes, mdl_bytes):
             return list(self)
 
     def _fake_acoustics(segment, graph, banks, *, retain_features=False):
-        return _ScoreRows([[0.0] * len(graph.columns) for _ in range(100)]), 0.01, {}
+        features = {lang: [[0.0]] * 100 for lang in banks} if retain_features else {}
+        return _ScoreRows([[0.0] * len(graph.columns) for _ in range(100)]), 0.01, features
 
     with ExitStack() as stack:
         if stubs:

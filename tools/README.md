@@ -5,3 +5,12 @@
 For the six-layer chain2 TDNN, start with the [mini LibriSpeech CPU recipe](../egs/mini_librispeech/chain2/README.md). It calls `prepare_chain2_training_examples.sh` to build the training examples, `train_chain2_cpu.py` to run the scheduled training jobs and decode, and `score_chain2_dev.py` to score the development lattices.
 
 `build_mfa_macos.sh` builds the MFA runtime libraries and combines them with a core Rust wheel. [MFA platform and build requirements](../docs/mfa.md)
+
+To check phone substitutions against human annotations, use a local copy of [SpeechOcean762](https://github.com/jimbozhang/speechocean762/tree/613968e3b0b789fc33936fb5eba1973176ba7d11) and an installed MFA-enabled wheel from this checkout. Run the command below from your uv project, with the repository path adjusted as needed.
+
+```sh
+uv run python /path/to/kaldi-rust/tools/check_speechocean_gop.py \
+  /path/to/speechocean762 /path/to/english_us_arpa.zip scores.json
+```
+
+The probe selects the first eligible utterance from each of 20 distinct speakers in the official test split, in utterance ID order. It compares the first annotated single-phone substitution with a phone given full marks in the same recording, preferring the same canonical base phone for the control. It aligns the canonical transcript and scores 39 ARPAbet base phones at each probe interval using one stress form per vowel. The annotated substitution is used only for selection and evaluation. The JSON report includes individual predictions and separate summary counts for substitutions and controls. Deletions and unknown or multi-phone substitutions are outside this probe.
