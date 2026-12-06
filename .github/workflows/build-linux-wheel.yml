@@ -2,6 +2,8 @@ name: Build and verify the Linux core wheel
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
   push:
     branches: [main, 'codex/release-*']
 
@@ -49,8 +51,8 @@ jobs:
           uv pip install --only-binary :all: "$wheel"
           nnet3-chain-train2 --help
           nnet3-latgen-faster-parallel --help
-          uv pip install coverage
-          python -m coverage run --source=kaldi_rust -m unittest discover -s tests
+          uv pip install coverage pytest numpy
+          python -m coverage run --source=kaldi_rust -m pytest -q tests
           echo '### Python line coverage (Linux core wheel)' >> "$GITHUB_STEP_SUMMARY"
           python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
           sha256sum "$wheel"
