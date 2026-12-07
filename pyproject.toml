@@ -202,6 +202,7 @@ copy-feats = "kaldi_rust.feature_cli:copy_feats"
 compute-cmvn-stats = "kaldi_rust.feature_cli:compute_cmvn_stats"
 compute-wer = "kaldi_rust.cli:compute_wer"
 compute-mfcc-feats = "kaldi_rust.cli:compute_mfcc_feats"
+compute-gop = "kaldi_rust.gop_cli:compute_gop"
 
 [tool.maturin]
 bindings = "pyo3"

@@ -449,6 +449,8 @@ All seven word midpoints fell on the corresponding on-screen language cards. The
 
 ## Opt-in pronunciation scoring
 
+The multilingual aligner scores candidate HMM paths. For posterior-based phone scores from Kaldi neural network outputs, use the separate [`compute-gop` command and evaluation recipe](../egs/gop_speechocean762/README.md).
+
 Use `--score-candidates` with JSON output to compare pronunciations on the word and phone intervals chosen by the aligner. For example, save this transcript as `words.json` to compare two pronunciations of *read* and contrast the vowels on the aligned phone interval.
 
 ```json
@@ -464,7 +466,7 @@ Each scored word and phone records its `frame_count`, `candidate_weighting`, `co
 For candidate *i*, let *fᵢ* be its unscaled acoustic and HMM transition forward log-score on the fixed interval. The default `uniform` weighting gives each candidate weight 1. Passing `--candidate-weighting prior` enables scoring and uses each stored dictionary pronunciation weight once for word probabilities. Phone probabilities always use equal weights. The weighting option affects only the comparison on the already aligned frames.
 
 - **Relative probability** is the softmax of `fᵢ + ln(weightᵢ)` over the supplied candidates.
-- **GOP** is `(fᵢ − best_f) / frame_count`, in natural-log units per frame. The best score includes the candidate itself and uses unweighted forward scores. The word calculation uses its entire pronunciation on the word interval.
+- **Candidate-forward GOP** (`candidate_forward_gop`, also returned as `gop`) is `(fᵢ − best_f) / frame_count`, in natural-log units per frame. The best score includes the candidate itself and uses unweighted forward scores. The word calculation uses its entire pronunciation on the word interval.
 - Both scores depend on which competitors you supply. Human-rating calibration requires separate evaluation.
 
 | Finite candidates | `comparison_status` | Relative probability | GOP |

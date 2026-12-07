@@ -19,6 +19,7 @@ mod fst_print;
 mod fst_tools;
 mod fst_validation;
 mod gmm;
+mod gop;
 mod gpost;
 mod graph_eps;
 mod graph_tools;
@@ -120,6 +121,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
         transition_io::copy_transition_model,
         module
     )?)?;
+    module.add_class::<gop::GopComputer>()?;
     module.add_class::<gpost::GpostComputer>()?;
     lda::register(module)?;
     module.add_class::<lattice::KaldiLattice>()?;

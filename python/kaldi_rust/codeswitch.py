@@ -398,10 +398,12 @@ def normalize_candidate_scores(candidates, frame_count, *, candidate_weighting='
     supplied competitor set and is NOT a calibrated pronunciation accuracy or
     human rating probability.
 
-    ``gop`` is the natural-log-per-frame max-competitor baseline over the
+    ``candidate_forward_gop`` (also exposed under the backward-compatible alias
+    ``gop``) is the natural-log-per-frame max-competitor baseline over the
     declared candidates, ``(forward_log_score_i - best_forward) / frame_count``,
     where ``best_forward`` is the maximum finite unweighted forward log-score
-    including self. It is independent of priors and is ``None`` when
+    including self. It is distinct from Kaldi's official ``compute-gop``
+    metric, is independent of priors, and is ``None`` when
     ``frame_count <= 0``, the candidate is impossible, or fewer than two finite
     candidates exist (``comparison_status != 'comparable'``).
     """
@@ -424,6 +426,7 @@ def normalize_candidate_scores(candidates, frame_count, *, candidate_weighting='
                 'forward_log_score': None,
                 'delta_from_best': None,
                 'relative_probability': None,
+                'candidate_forward_gop': None,
                 'gop': None,
             }
             for c in items
@@ -460,6 +463,7 @@ def normalize_candidate_scores(candidates, frame_count, *, candidate_weighting='
                 'forward_log_score': None,
                 'delta_from_best': None,
                 'relative_probability': 0.0,
+                'candidate_forward_gop': None,
                 'gop': None,
             })
         else:
@@ -471,6 +475,7 @@ def normalize_candidate_scores(candidates, frame_count, *, candidate_weighting='
                 'forward_log_score': score,
                 'delta_from_best': delta,
                 'relative_probability': prob,
+                'candidate_forward_gop': gop,
                 'gop': gop,
             })
 

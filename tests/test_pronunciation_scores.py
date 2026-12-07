@@ -46,15 +46,23 @@ class PronunciationScoringTest(unittest.TestCase):
             self._assert_close([r['forward_log_score'] for r in rows], (-12000.0, -12000.0 - math.log(2.0)))
             self._assert_close([r['delta_from_best'] for r in rows], (0.0, -math.log(2.0)))
             self._assert_close([r['relative_probability'] for r in rows], probs)
-            self._assert_close([r['gop'] for r in rows], (0.0, -math.log(2.0) / 2.0))
+            self._assert_close([r['candidate_forward_gop'] for r in rows], (0.0, -math.log(2.0) / 2.0))
+            self.assertEqual([r['gop'] for r in rows], [r['candidate_forward_gop'] for r in rows])
         one = _rank_candidates(cands, [_hmm(0, 2), _hmm(1, 3)], {0: 0, 1: 1}, frames)
         self._assert_close(
             [one[0]['forward_log_score'], one[0]['delta_from_best'], one[0]['relative_probability'], one[1]['relative_probability']],
             [-12000.0, 0.0, 1.0, 0.0],
         )
-        self.assertEqual([one[0]['gop'], one[1]['forward_log_score'], one[1]['delta_from_best'], one[1]['gop']], [None] * 4)
+        self.assertEqual(
+            [one[0]['candidate_forward_gop'], one[0]['gop'], one[1]['forward_log_score'],
+             one[1]['delta_from_best'], one[1]['candidate_forward_gop'], one[1]['gop']],
+            [None] * 6,
+        )
         for row in _rank_candidates(cands, [_hmm(0, 3), _hmm(1, 4)], {0: 0, 1: 1}, frames):
-            self.assertEqual([row[k] for k in ('forward_log_score', 'delta_from_best', 'relative_probability', 'gop')], [None] * 4)
+            self.assertEqual(
+                [row[k] for k in ('forward_log_score', 'delta_from_best', 'relative_probability', 'candidate_forward_gop', 'gop')],
+                [None] * 5,
+            )
 
     def test_rank_candidates_zero_frames_and_underflow(self):
         cands = [Candidate(('AA',), 1.0, (2,)), Candidate(('B',), 1.0, (3,))]

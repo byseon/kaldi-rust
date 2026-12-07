@@ -43,3 +43,5 @@ python3 tools/third_party_notices.py --check
 maturin build --release --locked --out dist
 python3 tools/third_party_notices.py --wheel /path/to/the-built.whl
 ```
+
+The Rust `compute-gop` port preserves the original Junbo Zhang and Jiun-Ting Li notices in [the scoring module](../src/gop.rs) and in [the Python command shipped in the wheel](../python/kaldi_rust/gop_cli.py).
