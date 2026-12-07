@@ -1,4 +1,4 @@
-"""Prepare speaker-disjoint Kaldi inputs from the official SpeechOcean762 test split."""
+"""Prepare speaker-disjoint Kaldi inputs from an official SpeechOcean762 split."""
 import argparse
 from pathlib import Path
 
@@ -11,23 +11,51 @@ def entries(path):
     return [line.split() for line in path.read_text(encoding='utf-8').splitlines() if line.strip()]
 
 
+def validate_output(out, split, waves, jobs):
+    if out.exists() and not out.is_dir():
+        raise ValueError(f'output path is not a directory: {out}')
+    marker = out / 'split'
+    if marker.exists():
+        existing = marker.read_text(encoding='utf-8').strip()
+        if existing != split:
+            raise ValueError(f'output directory {out} belongs to split {existing!r}, refusing to overwrite with {split!r}')
+    elif out.exists() and any(out.iterdir()):
+        shard_wavs = [d / 'wav.scp' for d in out.iterdir() if d.is_dir() and d.name.isdigit() and (d / 'wav.scp').exists()]
+        if not shard_wavs:
+            raise ValueError(f'output directory {out} is non-empty without a split marker')
+        existing_utts = {row[0] for p in shard_wavs for row in entries(p)}
+        if existing_utts != set(waves):
+            raise ValueError(f'output directory {out} contains shards from a different split than {split!r}')
+    if out.exists():
+        extra = sorted(d.name for d in out.iterdir() if d.is_dir() and d.name.isdigit() and int(d.name) >= jobs)
+        if extra:
+            raise ValueError(f'output directory {out} has extra shard directories {extra} for jobs={jobs}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('corpus', 'model', 'extractor', 'output'):
         parser.add_argument(name, type=Path)
     parser.add_argument('jobs', type=int)
+    parser.add_argument('--split', choices=('train', 'test'), default='test')
     args = parser.parse_args()
     root = args.corpus.resolve()
     out = args.output.resolve()
     extractor = args.extractor.resolve()
-    out.mkdir(parents=True, exist_ok=True)
+    split_dir = root / args.split
     symbols = {phone: int(i) for phone, i in entries(args.model / 'phones.txt')}
     phones = {key: seq for key, *seq in entries(root / 'resource/text-phone')}
-    words = {key: seq for key, *seq in entries(root / 'test/text')}
-    waves = dict(entries(root / 'test/wav.scp'))
-    speakers = entries(root / 'test/spk2utt')
+    words = {key: seq for key, *seq in entries(split_dir / 'text')}
+    waves = dict(entries(split_dir / 'wav.scp'))
+    speakers = entries(split_dir / 'spk2utt')
     if not 1 <= args.jobs <= len(speakers):
         parser.error(f'jobs must be between 1 and {len(speakers)}')
+    try:
+        validate_output(out, args.split, waves, args.jobs)
+    except ValueError as exc:
+        parser.error(str(exc))
+    out.mkdir(parents=True, exist_ok=True)
+    write_lines(out / 'split', [args.split])
     vocab = {w: str(i) for i, w in enumerate(sorted({w for seq in words.values() for w in seq}), 1)}
     for i in range(args.jobs):
         folder = out / str(i)

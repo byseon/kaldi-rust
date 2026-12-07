@@ -2,6 +2,8 @@
 
 Compare the Rust `compute-gop` executable to upstream Kaldi on identical inputs, then compare the two pronunciation-scoring methods to expert phone-accuracy ratings on the official English test split. No model is fitted to the test ratings.
 
+To train a phone assessor and compare its predictions with expert ratings, follow the [stage 14 and MixGoP tutorial](STAGE14.md). It covers both official splits, a CPU benchmark and a Korean learner diagnostic.
+
 ## Score a Kaldi archive
 
 Install the core wheel from this revision in your uv project. The executable accepts the same six positional arguments as Kaldi. Alignments and posterior matrices must belong to the same model and frame clock.

@@ -51,7 +51,7 @@ jobs:
           uv pip install --only-binary :all: "$wheel"
           nnet3-chain-train2 --help
           nnet3-latgen-faster-parallel --help
-          uv pip install coverage pytest numpy
+          uv pip install coverage pytest numpy==2.2.6 scipy==1.15.3 scikit-learn==1.6.1 imbalanced-learn==0.13.0
           python -m coverage run --source=kaldi_rust -m pytest -q tests
           echo '### Python line coverage (Linux core wheel)' >> "$GITHUB_STEP_SUMMARY"
           python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
