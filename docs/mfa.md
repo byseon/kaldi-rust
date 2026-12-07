@@ -90,7 +90,7 @@ Explicit `--model LANG=PATH` and `--dict LANG=PATH` take priority for that tag. 
 
 Tags apply across newlines until the next tag. With a single explicit `--model`, plain text works too. Supply dictionary tokens separated by whitespace for scripts without spaces. Tags can also touch a word, e.g. `[en]meeting[ko]을`, to switch at a suffix. The parser trims common sentence punctuation such as commas, periods and question marks at token edges. Out-of-dictionary forms use the installed G2P. To supply a specific pronunciation, use the per-word JSON format below. Tag with the model that represents the spoken pronunciation, including for loanwords.
 
-Use `.TextGrid` for word, phone and language tiers in Praat (pauses are blank). Use `.json` for frame and second offsets, language-tagged words, their phones and separate silence intervals. Both outputs use one Viterbi alignment. By default, dictionary variants compete during alignment and no candidate forward scores are computed; Python callers can request the same unscored result with `codeswitch.align_words(audio, words, models, dictionaries, score_candidates=False)`. To opt in to fixed-interval word and phone pronunciation scoring on `.json` output, pass `--score-candidates` or `--candidate-weighting uniform|prior` ([Opt-in pronunciation scoring](#opt-in-pronunciation-scoring)).
+Use `.TextGrid` for word, phone and language tiers in Praat (pauses are blank). Use `.json` for frame and second offsets, language-tagged words, their phones and separate silence intervals. Both outputs use one Viterbi alignment. By default, dictionary variants compete during alignment and no candidate forward scores are computed; Python callers can request the same unscored result with `codeswitch.align_words(audio, words, models, dictionaries, score_candidates=False)`. To opt in to fixed-interval word and phone pronunciation scoring on JSON or TextGrid output, pass `--score-candidates` or `--candidate-weighting uniform|prior` ([Opt-in pronunciation scoring](#opt-in-pronunciation-scoring)).
 
 For multiple recordings, run `kaldi-rust-multilingual-align --batch recordings.jsonl`. The manifest supplies one audio, transcript or inline text, and output path per row. The process shares the loaded acoustic models and dictionary entries across recordings. [Batch example](../README.md#batch-alignment)
 
@@ -449,7 +449,7 @@ All seven word midpoints fell on the corresponding on-screen language cards. The
 
 ## Opt-in pronunciation scoring
 
-Use `--score-candidates` with JSON output to compare pronunciations on the word and phone intervals chosen by the aligner. For example, save this transcript as `words.json` to compare two pronunciations of *read* and contrast the vowels on the aligned phone interval.
+Use `--score-candidates` with JSON or TextGrid output to compare pronunciations on the word and phone intervals chosen by the aligner. For example, save this transcript as `words.json` to compare two pronunciations of *read* and contrast the vowels on the aligned phone interval.
 
 ```json
 [{"lang":"en","word":"read","pronunciations":["R IY1 D","R EH1 D"],"phone_alternatives":{"IY1":["EH1"],"EH1":["IY1"]}}]
@@ -474,3 +474,33 @@ For candidate *i*, let *fᵢ* be its unscaled acoustic and HMM transition forwar
 | Zero | `no_finite_candidates` | `null` | `null` |
 
 In Python, `codeswitch.align_words(..., score_candidates=True, candidate_weighting="uniform")` uses the same scoring path. Both this API and `kaldi-rust-codeswitch-align` enable scoring by default. The multilingual CLI enables scoring on request. For a reproducible comparison with expert annotations, see the [SpeechOcean762 evaluation instructions](../tools/README.md).
+
+
+### Export the same scores to a table or Praat
+
+The multilingual CLI selects the format from the output extension. CSV and TSV enable candidate scoring automatically. For JSON or Praat, add `--score-candidates`. Add `--candidate-weighting prior` to use dictionary weights for word probabilities in any scored format.
+
+```sh
+uv run kaldi-rust-multilingual-align recording.wav words.json scores.csv --utterance-id take-01
+uv run kaldi-rust-multilingual-align recording.wav words.json scores.TextGrid --score-candidates --utterance-id take-01
+```
+
+For an exact comparison across formats, align once to JSON and export the saved scores. This also preserves the original frame boundaries when an acoustic model uses random feature dither.
+
+```sh
+uv run kaldi-rust-multilingual-align recording.wav words.json scores.json --score-candidates --utterance-id take-01
+```
+
+```python
+import json
+from pathlib import Path
+from kaldi_rust.multilingual_align import write_result
+
+scores = json.loads(Path("scores.json").read_text(encoding="utf-8"))
+for suffix in ("csv", "tsv", "TextGrid"):
+    write_result(scores, Path(f"scores.{suffix}"))
+```
+
+Each table row represents one candidate on one word or phone interval. Join formats by `utterance_id` and `word_id`, adding `phone_id` for phones and the zero-based `candidate_index` for candidates. Repeated words and phones have distinct interval IDs. The default utterance ID is the input audio filename without its final extension. In a batch manifest, set `utterance_id` explicitly for recordings with the same basename. When converting an older scored JSON file that lacks an ID, pass the same `utterance_id` to each `write_result` call to keep the exports linked.
+
+The candidate phone sequence is a JSON array inside a quoted table cell. An empty numeric cell corresponds to JSON `null`. A numeric zero represents a computed score. Praat retains the ordinary alignment tiers and adds `word_scores` and `phone_scores`. Each labeled interval contains a compact JSON record with its identifiers, candidate list and scores. Pauses appear as blank intervals. To inspect the aligned candidate directly, read the numeric `word_gop`, `phone_gop`, `word_relative_probability`, and `phone_relative_probability` tiers. Undefined values appear as gaps.

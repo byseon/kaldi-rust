@@ -1,6 +1,4 @@
-from contextlib import redirect_stderr
 import importlib.util
-import io
 import json
 import math
 from pathlib import Path
@@ -10,7 +8,7 @@ from unittest.mock import patch
 import wave
 
 from test_mfa_align import make_model
-from kaldi_rust import codeswitch, multilingual_align
+from kaldi_rust import codeswitch
 from kaldi_rust.codeswitch import Candidate, _rank_candidates, align_words
 from kaldi_rust.mfa_model import pack_mini_mono
 
@@ -128,19 +126,3 @@ class PronunciationScoringTest(unittest.TestCase):
             self._assert_close([c['gop'] for c in up['candidates']], [(s - max(p_raw)) / up['frame_count'] for s in p_raw])
             sp = no_alt['words'][1]['phones'][0]
             self.assertEqual((sp['comparison_status'], [c['phones'] for c in sp['candidates']], sp['candidates'][0]['gop']), ('no_competitor', [[p0]], None))
-
-    def test_mixed_batch_rejects_textgrid_before_loading_or_writing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            manifest = root / 'batch.jsonl'
-            manifest.write_text('{"audio":"a.wav","text":"[en] target","output":"first.json"}\n'
-                                '{"audio":"b.wav","text":"[en] target","output":"second.TextGrid"}\n', encoding='utf8')
-            for flags in (['--score-candidates'], ['--candidate-weighting', 'prior']):
-                with self.subTest(flags=flags), \
-                     patch.object(multilingual_align, 'resolve_resources', side_effect=AssertionError('loaded')), \
-                     patch.object(multilingual_align, 'alignment_session', side_effect=AssertionError('aligned')), \
-                     redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as ctx:
-                    multilingual_align.main(['--batch', str(manifest), '--model', f'en={root / "en.zip"}', *flags])
-                self.assertNotEqual(ctx.exception.code, 0)
-                self.assertIn('textgrid', err.getvalue().lower())
-                self.assertFalse((root / 'first.json').exists() or (root / 'second.TextGrid').exists())
