@@ -181,7 +181,7 @@ uv run kaldi-rust-mfa-runtime -- python "$recipe/korean_probe.py" \
   --train-labels "$train_labels" --train-wavs "$train_audio" --train-limit 150 --limit 45
 ```
 
-Run once per first-language group, each with its own output directory. For groups with validation archives only, omit the two training arguments. Each group's `report.json` summarizes pair selection, missing alignments and HMM metrics. The private `probe.csv` records both candidate scores and their margin for each recording.
+Run once per first-language group, each with its own output directory. For groups with validation archives only, omit the two training arguments. Each group's `report.json` summarizes pair selection, missing alignments and HMM metrics. The private `probe.csv` records both candidate scores and their margin for each recording. During pooled preparation, `labels.csv` retains every matched pair for the HMM comparison. The MixGoP evaluation archive contains pairs whose target phone has at least two eligible training references. See `coverage.json` for the included and excluded counts.
 
 ### Reading substitutions in real speech
 

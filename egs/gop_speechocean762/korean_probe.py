@@ -220,6 +220,8 @@ def main(argv: list[str] | None = None) -> int:
     if probe_rows:
         if args.train_labels:
             _save_npz(workdir / "train.npz", train_out, with_total=True)
+        else:
+            (workdir / "train.npz").unlink(missing_ok=True)
         _save_npz(workdir / "test.npz", test_out, with_total=False)
         with (workdir / "probe.csv").open("w", newline="", encoding="utf-8") as fh:
             w = csv.DictWriter(
@@ -232,6 +234,9 @@ def main(argv: list[str] | None = None) -> int:
             n: score_metrics(y, np.asarray([-r[f] for r in probe_rows], dtype=np.float64))
             for n, f in (("-margin", "margin"), ("-target_delta", "target_delta"))
         }
+    else:
+        for name in ("train.npz", "test.npz", "probe.csv"):
+            (workdir / name).unlink(missing_ok=True)
     counts = {
         "pairs_selected": len(pairs),
         "pairs_succeeded": len(probe_rows) // 2,

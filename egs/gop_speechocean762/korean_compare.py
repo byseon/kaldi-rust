@@ -11,6 +11,8 @@ from collections import Counter
 from pathlib import Path
 import numpy as np
 
+from mix_reference import reference_mask
+
 STR_COLS = ("key", "utterance", "speaker", "phone", "wav")
 TEST_COLS = (*STR_COLS, "start", "end")
 TRAIN_COLS = (*TEST_COLS, "utterance_total")
@@ -126,19 +128,30 @@ def prepare(outdir: Path, groupdirs: list[Path]) -> dict:
 
     meta = dict(zip(test["key"].tolist(), zip(test["phone"].tolist(), test["speaker"].tolist())))
     p_counts = Counter(train["phone"].tolist())
+    ref_counts = Counter(train["phone"][reference_mask(train)].tolist())
     pairs = _group_pairs(rows)
     elig_pairs = 0
+    elig_keys: set[str] = set()
     for pid, (c, x) in pairs.items():
         (p0, s0), (p1, s1) = meta[c["key"]], meta[x["key"]]
         if p0 != p1 or s0 == s1:
             raise ValueError(f"pair {pid} must share phone with different speakers")
-        elig = int(p_counts[p0] >= 2 and p_counts[p1] >= 2)
+        elig = int(ref_counts[p0] >= 2)
         elig_pairs += elig
         c["eligible"] = x["eligible"] = elig
+        if elig:
+            elig_keys.update((c["key"], x["key"]))
+
+    keep_test = np.fromiter(
+        (k in elig_keys for k in test["key"].tolist()),
+        dtype=bool,
+        count=len(test["key"]),
+    )
+    elig_test = {k: v[keep_test] for k, v in test.items()}
 
     outdir.mkdir(parents=True, exist_ok=True)
     np.savez(outdir / "train.npz", **train)
-    np.savez(outdir / "test.npz", **test)
+    np.savez(outdir / "test.npz", **elig_test)
     with (outdir / "labels.csv").open("w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=LABEL_COLS)
         w.writeheader()

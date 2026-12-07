@@ -326,11 +326,12 @@ def _fit_phone(x, seed, args):
 def cmd_fit(args: argparse.Namespace) -> None:
     if (
         args.n_components <= 0
-        or args.max_samples <= 0
         or args.n_init <= 0
         or not (math.isfinite(args.reg_covar) and args.reg_covar > 0)
     ):
         raise ValueError("GMM hyperparameters must be positive")
+    if args.max_samples < 2:
+        raise ValueError("--max-samples must be >= 2 for GaussianMixture")
     data = _load_data(args.train_npz, ("key", "utterance", "speaker", "phone", "utterance_total"))
     aligned, meta = _align_embeddings(data, args.train_emb_npz)
     eligible = reference_mask(data)
@@ -342,14 +343,19 @@ def cmd_fit(args: argparse.Namespace) -> None:
     with _thread_ctx(args.threads):
         for seed, phone in enumerate(all_phones := sorted(set(phones.tolist()))):
             idx = np.flatnonzero(eligible & (phones == phone))
-            x = aligned[idx[np.argsort(data["key"][idx])]]
-            if not len(x):
+            if len(idx) < 2:
                 missing.append(phone)
                 continue
+            x = aligned[idx[np.argsort(data["key"][idx])]]
             model = _fit_phone(x, seed, args)
             if model.n_components < args.n_components:
                 reduced.append((phone, len(x), model.n_components))
             models[phone] = model
+    if not models:
+        raise ValueError(
+            "No phone has at least 2 eligible training samples for GaussianMixture "
+            f"(skipped {len(missing)}/{len(all_phones)} phones)"
+        )
     payload = {
         "metadata": meta,
         "embedding_dim": int(aligned.shape[1]),

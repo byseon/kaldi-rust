@@ -35,7 +35,8 @@ def _emb(p: Path) -> tuple[list[str], np.ndarray]:
         return list(z.files), z["embeddings"].copy()
 
 
-def test_fit_predict_guards_and_permuted_scores(tmp_path: Path) -> None:
+@pytest.mark.parametrize("zz_total", [5.0, 9.0])
+def test_fit_predict_guards_and_permuted_scores(tmp_path: Path, zz_total: float) -> None:
     pytest.importorskip("sklearn")
     joblib = pytest.importorskip("joblib")
     tk = ["u1:0:0", "u1:0:1", "u1:0:2", "u2:0:0", "u2:0:1", "u2:0:2", "u3:0:0"]
@@ -45,7 +46,7 @@ def test_fit_predict_guards_and_permuted_scores(tmp_path: Path) -> None:
         utterance=["u1"] * 3 + ["u2"] * 3 + ["u3"],
         speaker=["s1"] * 3 + ["s2"] * 3 + ["s3"],
         phone=["AA"] * 3 + ["IY"] * 3 + ["ZZ"],
-        utterance_total=[9.5] * 6 + [5.0],
+        utterance_total=[9.5] * 6 + [zz_total],
         human_accuracy=[2.0] * 6 + [1.0],
     )
     tre = _npz(
@@ -109,6 +110,45 @@ def test_fit_predict_guards_and_permuted_scores(tmp_path: Path) -> None:
                     "1",
                 ]
             )
+
+
+def test_fit_rejects_empty_coverage_and_max_samples_one(tmp_path: Path) -> None:
+    pytest.importorskip("sklearn")
+    pytest.importorskip("joblib")
+    tk = ["u1:0:0", "u2:0:0"]
+    tre = _npz(
+        tmp_path / "tre.npz",
+        key=tk,
+        embeddings=np.array([[0.0, 0.0], [5.0, 5.0]], np.float32),
+        **_meta(),
+    )
+    mdl = tmp_path / "m.joblib"
+    tr_singletons = _npz(
+        tmp_path / "tr1.npz",
+        key=tk,
+        utterance=["u1", "u2"],
+        speaker=["s1", "s2"],
+        phone=["AA", "ZZ"],
+        utterance_total=[9.5, 9.5],
+        human_accuracy=[2.0, 2.0],
+    )
+    with pytest.raises(ValueError, match="at least 2"):
+        mixgop.main(["fit", str(tr_singletons), str(tre), str(mdl), "--threads", "1"])
+    assert not mdl.exists()
+    tr_pair = _npz(
+        tmp_path / "tr2.npz",
+        key=tk,
+        utterance=["u1", "u2"],
+        speaker=["s1", "s2"],
+        phone=["AA", "AA"],
+        utterance_total=[9.5, 9.5],
+        human_accuracy=[2.0, 2.0],
+    )
+    with pytest.raises(ValueError, match="max-samples"):
+        mixgop.main(
+            ["fit", str(tr_pair), str(tre), str(mdl), "--max-samples", "1", "--threads", "1"]
+        )
+    assert not mdl.exists()
 
 
 def test_fingerprint_and_interval_validation(tmp_path: Path) -> None:
