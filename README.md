@@ -471,7 +471,7 @@ A November 2026 search of public GitHub repositories, crates.io, and PyPI identi
 
 ## Speech recognition experiments
 
-The [SpeechOcean762 scoring recipe](egs/gop_speechocean762/README.md) compares the Rust `compute-gop` command with native Kaldi and evaluates posterior GOP (`kaldi_gop`) and `forward_log_score_delta_per_frame` against expert phone ratings.
+The [SpeechOcean762 scoring recipe](egs/gop_speechocean762/README.md) compares the Rust `compute-gop` command with native Kaldi and evaluates posterior GOP (`kaldi_gop`) and `forward_log_score_delta_per_frame` against expert phone ratings. For training and held-out results, see [Train and compare pronunciation scorers](egs/gop_speechocean762/STAGE14.md).
 
 The second project goal is to use the port to train and evaluate ASR on utterances that switch between Korean and English, returning word and phone intervals. Evaluate transcript recognition, phone and word boundaries on known transcripts, and the full pipeline on recognized transcripts separately. Use human-annotated boundaries for alignment accuracy and upstream Kaldi output for implementation parity.
 

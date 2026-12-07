@@ -1,0 +1,120 @@
+{
+  "corpus": "AI Hub 505",
+  "target_language": "Korean",
+  "validation": "Same-prompt different-speaker controls; one dictionary-phone difference in a read-aloud transcription",
+  "hmm": {
+    "margin": {
+      "pairs": 135,
+      "controls_high": 125,
+      "ties": 1,
+      "paired_accuracy": 0.9296296296296296,
+      "auroc": 0.9029080932784637,
+      "ap": 0.9131613210159204
+    },
+    "delta": {
+      "pairs": 135,
+      "controls_high": 107,
+      "ties": 21,
+      "paired_accuracy": 0.8703703703703703,
+      "auroc": 0.8773113854595336,
+      "ap": 0.8758879038986145
+    }
+  },
+  "by_l1": {
+    "Vietnamese": {
+      "pairs": 21,
+      "controls_high": 21,
+      "ties": 0,
+      "paired_accuracy": 1.0,
+      "auroc": 0.9863945578231292,
+      "ap": 0.9868928273063613
+    },
+    "English": {
+      "pairs": 6,
+      "controls_high": 6,
+      "ties": 0,
+      "paired_accuracy": 1.0,
+      "auroc": 1.0,
+      "ap": 1.0
+    },
+    "Japanese": {
+      "pairs": 29,
+      "controls_high": 28,
+      "ties": 0,
+      "paired_accuracy": 0.9655172413793104,
+      "auroc": 0.9476813317479191,
+      "ap": 0.965759285666273
+    },
+    "Chinese": {
+      "pairs": 33,
+      "controls_high": 26,
+      "ties": 1,
+      "paired_accuracy": 0.803030303030303,
+      "auroc": 0.8067033976124885,
+      "ap": 0.7846349942909226
+    },
+    "Thai": {
+      "pairs": 18,
+      "controls_high": 18,
+      "ties": 0,
+      "paired_accuracy": 1.0,
+      "auroc": 0.8395061728395061,
+      "ap": 0.8363368992933307
+    },
+    "Other": {
+      "pairs": 28,
+      "controls_high": 26,
+      "ties": 0,
+      "paired_accuracy": 0.9285714285714286,
+      "auroc": 0.8826530612244897,
+      "ap": 0.9314848241132547
+    }
+  },
+  "unique_speakers": 219,
+  "unique_target_phones": 28,
+  "comparison": {
+    "coverage": {
+      "train_utterances": 450,
+      "train_phones": 43382,
+      "train_speakers": 416,
+      "train_vocabulary": 84,
+      "training_rows_removed_for_global_overlap": 0,
+      "scored_pairs": 135,
+      "unsupported_pairs": 0
+    },
+    "eligible": {
+      "margin": {
+        "pairs": 135,
+        "control_higher": 125,
+        "ties": 1,
+        "paired_win": 0.9296296296296296,
+        "error_auc": 0.9029080932784637,
+        "error_ap": 0.9131613210159204
+      },
+      "target_delta": {
+        "pairs": 135,
+        "control_higher": 107,
+        "ties": 21,
+        "paired_win": 0.8703703703703703,
+        "error_auc": 0.8773113854595336,
+        "error_ap": 0.8758879038986145
+      },
+      "mixgop": {
+        "pairs": 135,
+        "control_higher": 122,
+        "ties": 0,
+        "paired_win": 0.9037037037037037,
+        "error_auc": 0.8898216735253772,
+        "error_ap": 0.8728172801070917
+      }
+    },
+    "all_hmm": {
+      "pairs": 135,
+      "control_higher": 125,
+      "ties": 1,
+      "paired_win": 0.9296296296296296,
+      "error_auc": 0.9029080932784637,
+      "error_ap": 0.9131613210159204
+    }
+  }
+}
