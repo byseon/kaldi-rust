@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from kaldi_rust import multilingual_align as cli
+from kaldi_rust import multilingual_align as cli, score_export
 
 
 def example():
@@ -40,6 +40,10 @@ def test_scored_export_from_saved_json(tmp_path):
     assert word['phones'][0]['phone_id'] == 'w1.p1'
     for ext in ('csv', 'tsv'):
         cli.write_result(saved, tmp_path / f'converted.{ext}')
+    with (tmp_path / 'converted.csv').open(encoding='utf-8', newline='') as stream:
+        header = tuple(next(csv.reader(stream)))
+    assert header == score_export.TABLE_COLUMNS
+    assert header[-2:] == ('gop', 'forward_log_score_delta_per_frame')
     rows = table(tmp_path / 'converted.csv', ',')
     assert rows == table(tmp_path / 'converted.tsv', '\t')
     assert {r['utterance_id'] for r in rows} == {'take-α'}
@@ -53,6 +57,7 @@ def test_scored_export_from_saved_json(tmp_path):
             assert row['is_aligned'].lower() == str(i == aligned).lower()
             for field in ('prior', 'forward_log_score', 'delta_from_best', 'relative_probability', 'gop'):
                 assert (float(row[field]) if row[field] else None) == candidate[field]
+            assert row['forward_log_score_delta_per_frame'] == row['gop']
 
 
 def test_praat_tiers_match_saved_candidates_and_selected_values(tmp_path):

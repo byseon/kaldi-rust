@@ -1,12 +1,12 @@
 # Kaldi command inventory
 
-kaldi-rust 0.1.0a6: 151/519 Kaldi command names, 368 missing.
+kaldi-rust 0.1.0a6: 152/519 Kaldi command names, 367 missing.
 
 Source: [Kaldi executable directories](https://github.com/kaldi-asr/kaldi/tree/e02e35f0254bb033fab73d1df99fc34123e31d56/src), including conditional Make and CMake targets. CMake also builds `apply-cmvn-online-cuda`. Installed names are executable console scripts owned by the selected wheel. Option coverage, model types and numerical agreement require execution tests.
 
 | Directory | Upstream | In wheel | Missing |
 | --- | ---: | ---: | ---: |
-| `bin` | 75 | 42 | 33 |
+| `bin` | 75 | 43 | 32 |
 | `chainbin` | 19 | 11 | 8 |
 | `cudadecoderbin` | 3 | 0 | 3 |
 | `cudafeatbin` | 8 | 0 | 8 |
@@ -29,7 +29,7 @@ Source: [Kaldi executable directories](https://github.com/kaldi-asr/kaldi/tree/e
 
 ## Missing from `bin`
 
-`align-equal`, `align-mapped`, `analyze-counts`, `build-pfile-from-ali`, `build-tree-two-level`, `compare-int-vector`, `compile-graph`, `compile-train-graphs-fsts`, `compile-train-graphs-without-lexicon`, `compute-gop`, `copy-gselect`, `decode-faster`, `decode-faster-mapped`, `draw-tree`, `get-post-on-ali`, `latgen-faster-mapped`, `latgen-faster-mapped-parallel`, `latgen-incremental-mapped`, `logprob-to-post`, `make-ilabel-transducer`, `make-pdf-to-tid-transducer`, `matrix-max`, `matrix-sum-rows`, `phones-to-prons`, `post-to-smat`, `post-to-tacc`, `prob-to-post`, `prons-to-wordali`, `show-alignments`, `show-transitions`, `sum-matrices`, `sum-mllt-accs`, `transform-vec`
+`align-equal`, `align-mapped`, `analyze-counts`, `build-pfile-from-ali`, `build-tree-two-level`, `compare-int-vector`, `compile-graph`, `compile-train-graphs-fsts`, `compile-train-graphs-without-lexicon`, `copy-gselect`, `decode-faster`, `decode-faster-mapped`, `draw-tree`, `get-post-on-ali`, `latgen-faster-mapped`, `latgen-faster-mapped-parallel`, `latgen-incremental-mapped`, `logprob-to-post`, `make-ilabel-transducer`, `make-pdf-to-tid-transducer`, `matrix-max`, `matrix-sum-rows`, `phones-to-prons`, `post-to-smat`, `post-to-tacc`, `prob-to-post`, `prons-to-wordali`, `show-alignments`, `show-transitions`, `sum-matrices`, `sum-mllt-accs`, `transform-vec`
 
 ## Missing from `chainbin`
 

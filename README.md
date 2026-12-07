@@ -424,7 +424,7 @@ The wheel has run the original mini-LibriSpeech recipe through monophone, delta-
 
 The [command inventory](https://github.com/byseon/kaldi-rust/blob/main/docs/kaldi-commands.md) tracks individual Kaldi programs, and the [recipe catalog](https://github.com/byseon/kaldi-rust/blob/main/docs/recipes.md) lists tested upstream workflows. The original YesNo driver also trained and decoded with the wheel on 8 kHz audio. The catalog includes the exact split, scoring and invoked commands. [YesNo and other upstream drivers](https://github.com/byseon/kaldi-rust/blob/main/docs/recipes.md)
 
-The wheel provides 151 of the 519 inventoried Kaldi command names. Other nnet3 architectures, chain recipes and online recognition workflows still need implementation and testing. The native CPU reference and wheel results are reported separately in the [benchmark](https://github.com/byseon/kaldi-rust/blob/main/docs/mini-librispeech.md).
+The wheel built from this revision provides 152 of the 519 inventoried Kaldi command names. Other nnet3 architectures, chain recipes and online recognition workflows still need implementation and testing. The native CPU reference and wheel results are reported separately in the [benchmark](https://github.com/byseon/kaldi-rust/blob/main/docs/mini-librispeech.md).
 
 With a prepared static lexicon and grammar, the Python API builds the word-search graph in memory. Its inputs and output use Kaldi and OpenFst binary formats.
 
@@ -470,6 +470,8 @@ A November 2026 search of public GitHub repositories, crates.io, and PyPI identi
 - [kaldi-hmm-gmm](https://github.com/csukuangfj/kaldi-hmm-gmm) exposes C++ HMM-GMM training and decoding to Python and provides a potential reference for future comparisons.
 
 ## Speech recognition experiments
+
+The [SpeechOcean762 scoring recipe](egs/gop_speechocean762/README.md) compares the Rust `compute-gop` command with native Kaldi and evaluates posterior GOP (`kaldi_gop`) and `forward_log_score_delta_per_frame` against expert phone ratings.
 
 The second project goal is to use the port to train and evaluate ASR on utterances that switch between Korean and English, returning word and phone intervals. Evaluate transcript recognition, phone and word boundaries on known transcripts, and the full pipeline on recognized transcripts separately. Use human-annotated boundaries for alignment accuracy and upstream Kaldi output for implementation parity.
 

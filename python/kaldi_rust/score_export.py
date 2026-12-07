@@ -4,14 +4,23 @@ import json
 from pathlib import Path
 
 _INTERVAL_META = ('start', 'end', 'start_frame', 'end_frame', 'frame_count', 'candidate_weighting', 'comparison_status')
-_CAND_SCALARS = ('prior', 'forward_log_score', 'delta_from_best', 'relative_probability', 'gop')
+_DELTA_PER_FRAME_KEYS = ('forward_log_score_delta_per_frame', 'candidate_forward_gop', 'gop')
+_CAND_BASE_SCALARS = ('prior', 'forward_log_score', 'delta_from_best', 'relative_probability')
+_CAND_SCALARS = (*_CAND_BASE_SCALARS, 'gop', 'forward_log_score_delta_per_frame')
 _WORD_KEYS = ('word', 'lang', 'aligned_candidate', 'phones', 'candidates', *_INTERVAL_META)
 _PHONE_KEYS = ('phone', 'candidates', *_INTERVAL_META)
-_CAND_KEYS = ('phones', *_CAND_SCALARS)
+_CAND_REQUIRED_KEYS = ('phones', *_CAND_BASE_SCALARS)
 TABLE_COLUMNS = (
     'utterance_id', 'word_id', 'phone_id', 'level', 'lang', 'word', 'phone',
     *_INTERVAL_META, 'candidate_index', 'is_aligned', 'candidate_phones', *_CAND_SCALARS,
 )
+
+
+def _delta_per_frame(candidate):
+    for key in _DELTA_PER_FRAME_KEYS:
+        if key in candidate:
+            return candidate[key]
+    raise ValueError('result does not contain pronunciation scores')
 
 
 def _compact_json(value):
@@ -35,7 +44,8 @@ def _validate_scored(result, *, require_ids=False):
         if not isinstance(item, dict) or not all(k in item for k in keys) or not isinstance(item['candidates'], list):
             raise ValueError('result does not contain pronunciation scores')
         for c in item['candidates']:
-            if not isinstance(c, dict) or not all(k in c for k in _CAND_KEYS) or not isinstance(c['phones'], list):
+            if (not isinstance(c, dict) or not all(k in c for k in _CAND_REQUIRED_KEYS)
+                    or not any(k in c for k in _DELTA_PER_FRAME_KEYS) or not isinstance(c['phones'], list)):
                 raise ValueError('result does not contain pronunciation scores')
     for word in result['words']:
         _check(word, _WORD_KEYS)
@@ -84,17 +94,20 @@ def write_table(result, path, delimiter=','):
         for level, word, item, aligned in _intervals(result['words']):
             aligned_ok = isinstance(aligned, int) and not isinstance(aligned, bool)
             for idx, cand in enumerate(item['candidates']):
+                delta_per_frame = _delta_per_frame(cand)
+                gop_value = cand['gop'] if 'gop' in cand else delta_per_frame
                 writer.writerow((
                     utt_id, word['word_id'], '' if level == 'word' else item['phone_id'],
                     level, _cell(word['lang']), _cell(word['word']), '' if level == 'word' else _cell(item['phone']),
                     *(_cell(item[k]) for k in _INTERVAL_META), str(idx),
                     'true' if aligned_ok and idx == aligned else 'false',
-                    _compact_json(cand['phones']), *(_cell(cand[k]) for k in _CAND_SCALARS),
+                    _compact_json(cand['phones']), *(_cell(cand[k]) for k in _CAND_BASE_SCALARS),
+                    _cell(gop_value), _cell(delta_per_frame),
                 ))
 
 
 def score_tiers(result):
-    """Return six Praat score tiers (JSON metadata plus aligned GOP/probability)."""
+    """Return six Praat score tiers (JSON metadata plus legacy aligned numeric tiers)."""
     _validate_scored(result, require_ids=True)
     utt_id = result['utterance_id']
     tiers = {name: [] for name in ('word_scores', 'phone_scores', 'word_gop', 'word_relative_probability', 'phone_gop', 'phone_relative_probability')}
@@ -106,7 +119,11 @@ def score_tiers(result):
             'comparison_status': item['comparison_status'], 'aligned_candidate': aligned, 'candidates': cands,
         })))
         if isinstance(aligned, int) and not isinstance(aligned, bool) and 0 <= aligned < len(cands):
-            for metric in ('gop', 'relative_probability'):
-                if (val := cands[aligned][metric]) is not None:
+            aligned_cand = cands[aligned]
+            for metric, val in (
+                ('gop', _delta_per_frame(aligned_cand)),
+                ('relative_probability', aligned_cand['relative_probability']),
+            ):
+                if val is not None:
                     tiers[f'{level}_{metric}'].append((start, end, str(val)))
     return list(tiers.items())
