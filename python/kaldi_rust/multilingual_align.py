@@ -4,9 +4,9 @@ import json
 from functools import partial
 import sys
 from pathlib import Path
-from typing import NamedTuple
 import re
 import tempfile
+from typing import NamedTuple
 
 from .codeswitch import CANDIDATE_WEIGHTINGS, _validate, alignment_session
 from .g2p import (
@@ -18,6 +18,10 @@ from .g2p import (
     parse_g2p_engines,
     parse_g2p_voices,
 )
+from .score_export import score_tiers, scored_result, write_table
+
+TABLE_SUFFIXES = ('.csv', '.tsv')
+OUTPUT_SUFFIXES = ('.textgrid', '.json', '.csv', '.tsv')
 
 
 # Model keys can name a language, dialect, or a particular acoustic inventory.
@@ -155,13 +159,28 @@ def _format_ipa_tier_label(phone):
     return f'⟨{phone["phone"]}⟩'
 
 
+def _has_score_output(result):
+    return (
+        'viterbi_score' in result
+        or any('candidates' in word for word in result.get('words', ()))
+    )
+
+
+def _validate_utterance_id(value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError('utterance_id must be a nonempty string')
+    return value
+
+
 def write_textgrid(result, path, *, include_ipa=None):
-    """Write a Praat TextGrid with words, phones, language, and optional phones_ipa tiers.
+    """Write a Praat TextGrid with words, phones, language, and optional IPA/score tiers.
 
     When ``include_ipa`` is ``None`` (the default), the ``phones_ipa`` tier is
     included only if ``result`` carries IPA annotations, preserving the default
-    three-tier TextGrid byte-for-byte. Inter-word ``silence`` intervals remain
-    blank gaps across all tiers.
+    three-tier TextGrid byte-for-byte. When ``result`` carries scored outputs
+    and a top-level ``utterance_id``, score tiers from ``score_tiers()`` are
+    appended. Inter-word ``silence`` intervals remain blank gaps across all
+    tiers.
     """
     from praatio import textgrid
 
@@ -181,6 +200,9 @@ def write_textgrid(result, path, *, include_ipa=None):
         ]
     for name, entries in tiers.items():
         grid.addTier(textgrid.IntervalTier(name, entries, 0, duration))
+    if _has_score_output(result) and result.get('utterance_id'):
+        for name, entries in score_tiers(result):
+            grid.addTier(textgrid.IntervalTier(name, list(entries), 0, duration))
     grid.save(str(path), format='long_textgrid', includeBlankSpaces=True)
 
 
@@ -188,6 +210,7 @@ class Job(NamedTuple):
     audio: Path
     words: list
     output: Path
+    utterance_id: str | None = None
 
 
 def read_transcript(path, default_lang):
@@ -216,8 +239,11 @@ def read_batch(manifest, default_lang):
                     raise ValueError('audio, output and transcript or text must be nonempty strings')
                 audio = manifest.parent / row['audio']
                 output = manifest.parent / row['output']
-                if output.suffix.lower() not in ('.textgrid', '.json'):
-                    raise ValueError('output must end in .TextGrid or .json')
+                if output.suffix.lower() not in OUTPUT_SUFFIXES:
+                    raise ValueError('output must end in .TextGrid, .json, .csv, or .tsv')
+                utterance_id = row.get('utterance_id')
+                if utterance_id is not None:
+                    utterance_id = _validate_utterance_id(utterance_id)
                 if output.resolve() in outputs:
                     raise ValueError(f'duplicate output {output}')
                 inputs.add(audio.resolve())
@@ -228,7 +254,7 @@ def read_batch(manifest, default_lang):
                     transcript = manifest.parent / row['transcript']
                     inputs.add(transcript.resolve())
                     words = read_transcript(transcript, default_lang)
-                jobs.append(Job(audio, words, output))
+                jobs.append(Job(audio, words, output, utterance_id))
             except (OSError, ValueError) as exc:
                 raise ValueError(f'{manifest}:{number}: {exc}') from exc
     if not jobs:
@@ -239,15 +265,72 @@ def read_batch(manifest, default_lang):
     return jobs
 
 
-def write_result(result, output):
+def _job_requires_scoring(job, score_all):
+    return score_all or job.output.suffix.lower() in TABLE_SUFFIXES
+
+
+def _resolve_job_utterance_id(job):
+    if job.utterance_id is not None:
+        return _validate_utterance_id(job.utterance_id)
+    if not job.audio.stem or not job.audio.stem.strip():
+        raise ValueError(f'cannot infer utterance_id from {job.audio}; supply utterance_id explicitly')
+    return job.audio.stem
+
+
+def _validate_batch_utterance_ids(jobs, *, score_all=False):
+    seen = {}
+    for job in jobs:
+        if not _job_requires_scoring(job, score_all):
+            continue
+        utterance_id = _resolve_job_utterance_id(job)
+        audio_path = job.audio.resolve()
+        previous = seen.get(utterance_id)
+        if previous is not None and previous != audio_path:
+            raise ValueError(
+                f'ambiguous utterance_id {utterance_id!r} for distinct audio paths '
+                f'({previous} and {audio_path}); supply explicit utterance_id per batch row'
+            )
+        seen[utterance_id] = audio_path
+
+
+def _resolve_result_utterance_id(result, output, *, utterance_id=None):
+    if utterance_id is not None:
+        return _validate_utterance_id(utterance_id)
+    existing = result.get('utterance_id')
+    if existing is not None:
+        return _validate_utterance_id(existing)
+    if not output.stem or not output.stem.strip():
+        raise ValueError(f'cannot infer utterance_id from {output}; pass utterance_id explicitly')
+    return output.stem
+
+
+def write_result(result, output, *, utterance_id=None):
+    output = Path(output)
+    suffix = output.suffix.lower()
+    if suffix not in OUTPUT_SUFFIXES:
+        raise ValueError('output must end in .TextGrid, .json, .csv, or .tsv')
+    if utterance_id is not None:
+        utterance_id = _validate_utterance_id(utterance_id)
+    if _has_score_output(result):
+        resolved_id = _resolve_result_utterance_id(result, output, utterance_id=utterance_id)
+        payload = scored_result(result, resolved_id)
+    else:
+        if suffix in TABLE_SUFFIXES:
+            raise ValueError(
+                f'{output.suffix} export requires scored alignment output '
+                '(enable --score-candidates or --candidate-weighting)'
+            )
+        payload = result
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as directory:
         staged = Path(directory) / output.name
-        if output.suffix.lower() == '.textgrid':
-            write_textgrid(result, staged)
+        if suffix == '.textgrid':
+            write_textgrid(payload, staged)
+        elif suffix in TABLE_SUFFIXES:
+            write_table(payload, staged, '\t' if suffix == '.tsv' else ',')
         else:
             staged.write_text(
-                json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False) + '\n',
+                json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + '\n',
                 encoding='utf8',
             )
         staged.replace(output)
@@ -257,8 +340,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('audio', nargs='?', type=Path)
     parser.add_argument('transcript', nargs='?', type=Path, help='tagged UTF-8 text or a per-word .json transcript')
-    parser.add_argument('output', nargs='?', type=Path, help='output .TextGrid or .json')
+    parser.add_argument('output', nargs='?', type=Path, help='output .TextGrid, .json, .csv, or .tsv')
     parser.add_argument('--batch', type=Path, metavar='MANIFEST.jsonl', help='align multiple recordings with shared models')
+    parser.add_argument('--utterance-id', default=None, metavar='ID',
+                        help='explicit utterance ID for scored single-recording output (defaults to audio stem)')
     parser.add_argument('--model', action='append', default=[], metavar='LANG=PATH',
                         help='override the installed acoustic model for this tag')
     parser.add_argument('--dict', dest='dictionaries', action='append', default=[], metavar='LANG=PATH',
@@ -275,7 +360,8 @@ def main(argv=None):
     parser.add_argument('--detect-quiet-pauses', action='store_true',
                         help='prefer silence during sustained low-energy audio pauses')
     parser.add_argument('--score-candidates', action='store_true',
-                        help='opt in to fixed-interval word and phone pronunciation scoring (.json output only)')
+                        help='opt in to fixed-interval word and phone pronunciation scoring '
+                             '(implied for .csv and .tsv outputs)')
     parser.add_argument('--candidate-weighting', choices=CANDIDATE_WEIGHTINGS, default=None,
                         help='weighting for word candidate relative probabilities (uniform or prior; '
                              'default uniform; implies --score-candidates; phones always use uniform weighting)')
@@ -284,7 +370,10 @@ def main(argv=None):
     if (args.batch and any(paths)) or (not args.batch and not all(paths)):
         parser.error('supply AUDIO TRANSCRIPT OUTPUT or --batch MANIFEST.jsonl')
     try:
-        score_candidates = args.score_candidates or args.candidate_weighting is not None
+        explicit_scoring = args.score_candidates or args.candidate_weighting is not None
+        if args.batch and args.utterance_id is not None:
+            raise ValueError('--utterance-id cannot be used with --batch; set utterance_id per manifest row')
+        utterance_id = _validate_utterance_id(args.utterance_id) if args.utterance_id is not None else None
         models = model_paths(args.model)
         dictionaries = model_paths(args.dictionaries)
         overrides = model_paths(args.g2p)
@@ -299,18 +388,13 @@ def main(argv=None):
         default_lang = next(iter(models)) if len(models) == 1 else None
         if args.batch:
             jobs = read_batch(args.batch, default_lang)
+            _validate_batch_utterance_ids(jobs, score_all=explicit_scoring)
         else:
-            if args.output.suffix.lower() not in ('.textgrid', '.json'):
-                raise ValueError('output must end in .TextGrid or .json')
-            jobs = [Job(args.audio, read_transcript(args.transcript, default_lang), args.output)]
-        if score_candidates:
-            non_json = [job.output for job in jobs if job.output.suffix.lower() != '.json']
-            if non_json:
-                listed = ', '.join(str(path) for path in non_json)
-                raise ValueError(
-                    'pronunciation scoring is only supported for .json output; '
-                    f'TextGrid export is not supported ({listed})'
-                )
+            if args.output.suffix.lower() not in OUTPUT_SUFFIXES:
+                raise ValueError('output must end in .TextGrid, .json, .csv, or .tsv')
+            jobs = [Job(args.audio, read_transcript(args.transcript, default_lang), args.output, utterance_id)]
+            if _job_requires_scoring(jobs[0], explicit_scoring):
+                _resolve_job_utterance_id(jobs[0])
         from .mfa_runtime import use_cli_runtime
         use_cli_runtime('kaldi_rust.multilingual_align', sys.argv[1:] if argv is None else argv)
         vocabulary = [word for job in jobs for word in job.words]
@@ -318,20 +402,26 @@ def main(argv=None):
         if overrides.keys() - models.keys():
             raise ValueError('G2P supplied for unknown tag: ' + ', '.join(sorted(overrides.keys() - models.keys())))
         generate = partial(generate_oovs, models=models, overrides=overrides)
-        align_kwargs = {'score_candidates': score_candidates}
-        if score_candidates:
-            align_kwargs['candidate_weighting'] = args.candidate_weighting or 'uniform'
+        base_align_kwargs = {}
         if args.ipa:
-            align_kwargs['include_ipa'] = True
+            base_align_kwargs['include_ipa'] = True
         if args.detect_quiet_pauses:
-            align_kwargs['detect_quiet_pauses'] = True
+            base_align_kwargs['detect_quiet_pauses'] = True
         with alignment_session(vocabulary, models, dictionaries, generate_oovs=generate,
                                g2p_engine=g2p_config.for_tags(models.keys())) as align:
-            for audio, words, output in jobs:
+            for job in jobs:
+                job_scores = _job_requires_scoring(job, explicit_scoring)
+                align_kwargs = dict(base_align_kwargs, score_candidates=job_scores)
+                if job_scores:
+                    align_kwargs['candidate_weighting'] = args.candidate_weighting or 'uniform'
                 try:
-                    write_result(align(audio, words, **align_kwargs), output)
+                    result = align(job.audio, job.words, **align_kwargs)
+                    if job_scores:
+                        write_result(result, job.output, utterance_id=_resolve_job_utterance_id(job))
+                    else:
+                        write_result(result, job.output)
                 except (OSError, ValueError, ImportError, RuntimeError) as exc:
-                    raise ValueError(f'{audio}: {exc}') from exc
+                    raise ValueError(f'{job.audio}: {exc}') from exc
     except (OSError, ValueError, ImportError, RuntimeError) as exc:
         parser.exit(1, f'{parser.prog}: {exc}\n')
 
