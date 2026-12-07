@@ -398,12 +398,13 @@ def normalize_candidate_scores(candidates, frame_count, *, candidate_weighting='
     supplied competitor set and is NOT a calibrated pronunciation accuracy or
     human rating probability.
 
-    ``candidate_forward_gop`` (also exposed under the backward-compatible alias
-    ``gop``) is the natural-log-per-frame max-competitor baseline over the
-    declared candidates, ``(forward_log_score_i - best_forward) / frame_count``,
-    where ``best_forward`` is the maximum finite unweighted forward log-score
-    including self. It is distinct from Kaldi's official ``compute-gop``
-    metric, is independent of priors, and is ``None`` when
+    ``forward_log_score_delta_per_frame`` (also exposed under the compatibility
+    aliases ``candidate_forward_gop`` and ``gop``) is the natural-log-per-frame
+    gap over the supplied candidates,
+    ``(forward_log_score_i - best_forward) / frame_count``, where
+    ``best_forward`` is the maximum finite unweighted forward log-score on the
+    same interval (including self). It is distinct from Kaldi's official
+    ``compute-gop`` metric, is independent of priors, and is ``None`` when
     ``frame_count <= 0``, the candidate is impossible, or fewer than two finite
     candidates exist (``comparison_status != 'comparable'``).
     """
@@ -426,6 +427,7 @@ def normalize_candidate_scores(candidates, frame_count, *, candidate_weighting='
                 'forward_log_score': None,
                 'delta_from_best': None,
                 'relative_probability': None,
+                'forward_log_score_delta_per_frame': None,
                 'candidate_forward_gop': None,
                 'gop': None,
             }
@@ -463,20 +465,22 @@ def normalize_candidate_scores(candidates, frame_count, *, candidate_weighting='
                 'forward_log_score': None,
                 'delta_from_best': None,
                 'relative_probability': 0.0,
+                'forward_log_score_delta_per_frame': None,
                 'candidate_forward_gop': None,
                 'gop': None,
             })
         else:
             delta = score - best_forward
             prob = math.exp(shifted[i] - log_normalizer)
-            gop = delta / frame_count if status == 'comparable' and frame_count > 0 else None
+            delta_per_frame = delta / frame_count if status == 'comparable' and frame_count > 0 else None
             normalized.append({
                 **c,
                 'forward_log_score': score,
                 'delta_from_best': delta,
                 'relative_probability': prob,
-                'candidate_forward_gop': gop,
-                'gop': gop,
+                'forward_log_score_delta_per_frame': delta_per_frame,
+                'candidate_forward_gop': delta_per_frame,
+                'gop': delta_per_frame,
             })
 
     return dict(

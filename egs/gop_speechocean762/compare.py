@@ -67,6 +67,17 @@ def phone_rows(folder, symbols):
     return per_utterance, maximum
 
 
+_FORWARD_SCORE_KEY = 'forward_log_score_delta_per_frame'
+_LEGACY_FORWARD_SCORE_KEYS = ('candidate_forward_gop', 'gop')
+
+
+def _forward_score(row):
+    for key in (_FORWARD_SCORE_KEY, *_LEGACY_FORWARD_SCORE_KEYS):
+        if key in row:
+            return row[key]
+    raise KeyError(_FORWARD_SCORE_KEY)
+
+
 def evaluate(corpus, model, folder):
     labels = json.loads((corpus / 'resource/scores.json').read_text())
     waves = dict(line.split() for line in (folder / 'wav.scp').read_text().splitlines())
@@ -79,7 +90,7 @@ def evaluate(corpus, model, folder):
             (folder / 'ratings.csv').open('w', newline='', encoding='utf-8') as output:
         writer = csv.writer(output)
         writer.writerow(['utterance_id', 'word_index', 'phone_index', 'phone', 'human_accuracy',
-                         'candidate_forward_gop', 'kaldi_gop'])
+                         _FORWARD_SCORE_KEY, 'kaldi_gop'])
         for key, wav in waves.items():
             words = labels[key]['words']
             result = align(Path(wav), transcript(words), score_candidates=True)
@@ -90,7 +101,7 @@ def evaluate(corpus, model, folder):
                     sym, score = next(scores)
                     if sym != re.sub(r'[012]$', '', canonical) or sym != re.sub(r'[012]$', '', interval['phone']):
                         raise ValueError(f'canonical phone mismatch at {key}/{wi}/{pi}')
-                    writer.writerow([key, wi, pi, sym, human, interval['candidates'][0]['candidate_forward_gop'], score])
+                    writer.writerow([key, wi, pi, sym, human, interval['candidates'][0][_FORWARD_SCORE_KEY], score])
             if next(scores, None) is not None:
                 raise ValueError(f'extra Kaldi phone at {key}')
     return dict(utterances=len(waves), feature_vectors=count, max_feature_difference=feature_error,
@@ -111,14 +122,16 @@ def summarize(output, jobs, corpus):
     expected = {(k, wi, pi) for k in keys for wi,w in enumerate(gold[k]['words']) for pi in range(len(w['phones']))}
     if len(ids) != len(expected) or set(ids) != expected:
         raise ValueError('missing or duplicated test-set phone rows')
-    paired = [r for r in rows if r['candidate_forward_gop'] and r['kaldi_gop']]
+    paired = [r for r in rows if _forward_score(r) and r['kaldi_gop']]
     y = [float(r['human_accuracy']) for r in paired]
     report = dict(utterances=len(keys), total_phones=len(rows), paired_phones=len(paired),
                   feature_vectors=sum(s['feature_vectors'] for s in stats),
                   max_feature_difference=max(s['max_feature_difference'] for s in stats),
                   max_gop_difference=max(s['max_gop_difference'] for s in stats))
-    for method in ('candidate_forward_gop', 'kaldi_gop'):
-        x = [float(r[method]) for r in paired]
+    for method, x in (
+        (_FORWARD_SCORE_KEY, [float(_forward_score(r)) for r in paired]),
+        ('kaldi_gop', [float(r['kaldi_gop']) for r in paired]),
+    ):
         report[method] = dict(pearson=float(pearsonr(y, x).statistic), spearman=float(spearmanr(y, x).statistic))
     print(json.dumps(report, indent=2, allow_nan=False))
 
