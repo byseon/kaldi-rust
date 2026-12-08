@@ -1,0 +1,192 @@
+{
+  "en": {
+    "dev": {
+      "coverage": {
+        "eligible_negative": 1959,
+        "eligible_phones": 2416,
+        "eligible_positive": 457,
+        "failed_phones": 45,
+        "failed_utterances": 3,
+        "mismatched_phones": 884,
+        "missing_phones": 0,
+        "missing_utterances": 0,
+        "negative_rate": 0.624298111281266,
+        "null_score_phones": 0,
+        "overall_rate": 0.6154801324503312,
+        "positive_rate": 0.5776805251641138,
+        "score_rows": 125,
+        "scored_negative": 1223,
+        "scored_phones": 1487,
+        "scored_positive": 264,
+        "scored_utterances": 122,
+        "speakers": 125,
+        "total_phones": 2416,
+        "unannotated_phones": 0,
+        "unscored_negative": 736,
+        "unscored_phones": 929,
+        "unscored_positive": 193,
+        "utterances": 125
+      },
+      "metrics": {
+        "auroc": 0.5253289229168215,
+        "average_precision": 0.23006424837448008,
+        "f1": 0.3017142857142857,
+        "fn": 0,
+        "fp": 1222,
+        "fpr": 0.9991823385118561,
+        "precision": 0.17765814266487215,
+        "recall": 1.0,
+        "tn": 1,
+        "tp": 264
+      }
+    },
+    "test": {
+      "coverage": {
+        "eligible_negative": 2016,
+        "eligible_phones": 2469,
+        "eligible_positive": 453,
+        "failed_phones": 51,
+        "failed_utterances": 3,
+        "mismatched_phones": 770,
+        "missing_phones": 0,
+        "missing_utterances": 0,
+        "negative_rate": 0.6726190476190477,
+        "null_score_phones": 0,
+        "overall_rate": 0.667476711219117,
+        "positive_rate": 0.6445916114790287,
+        "score_rows": 125,
+        "scored_negative": 1356,
+        "scored_phones": 1648,
+        "scored_positive": 292,
+        "scored_utterances": 122,
+        "speakers": 125,
+        "total_phones": 2469,
+        "unannotated_phones": 0,
+        "unscored_negative": 660,
+        "unscored_phones": 821,
+        "unscored_positive": 161,
+        "utterances": 125
+      },
+      "metrics": {
+        "auroc": 0.4996135895260032,
+        "average_precision": 0.19631309884837356,
+        "f1": 0.3013415892672859,
+        "fn": 0,
+        "fp": 1354,
+        "fpr": 0.9985250737463127,
+        "precision": 0.17739975698663427,
+        "recall": 1.0,
+        "tn": 2,
+        "tp": 292
+      }
+    },
+    "threshold": {
+      "criterion": "max_f1",
+      "decision_rule": "error_score >= threshold",
+      "selected_on": "dev",
+      "tie_breaker": "higher_finite_threshold",
+      "value": 28.45751365615676
+    }
+  },
+  "ko": {
+    "dev": {
+      "coverage": {
+        "eligible_negative": 45,
+        "eligible_phones": 90,
+        "eligible_positive": 45,
+        "failed_phones": 0,
+        "failed_utterances": 0,
+        "mismatched_phones": 0,
+        "missing_phones": 0,
+        "missing_utterances": 0,
+        "negative_rate": 1.0,
+        "null_score_phones": 0,
+        "overall_rate": 1.0,
+        "positive_rate": 1.0,
+        "score_rows": 90,
+        "scored_negative": 45,
+        "scored_phones": 90,
+        "scored_positive": 45,
+        "scored_utterances": 90,
+        "speakers": 69,
+        "total_phones": 1772,
+        "unannotated_phones": 1682,
+        "unscored_negative": 0,
+        "unscored_phones": 0,
+        "unscored_positive": 0,
+        "utterances": 90
+      },
+      "metrics": {
+        "auroc": 0.7446913580246914,
+        "average_precision": 0.7581028378324766,
+        "f1": 0.7207207207207207,
+        "fn": 5,
+        "fp": 26,
+        "fpr": 0.5777777777777777,
+        "precision": 0.6060606060606061,
+        "recall": 0.8888888888888888,
+        "tn": 19,
+        "tp": 40
+      }
+    },
+    "test": {
+      "coverage": {
+        "eligible_negative": 90,
+        "eligible_phones": 180,
+        "eligible_positive": 90,
+        "failed_phones": 0,
+        "failed_utterances": 0,
+        "mismatched_phones": 0,
+        "missing_phones": 0,
+        "missing_utterances": 0,
+        "negative_rate": 1.0,
+        "null_score_phones": 0,
+        "overall_rate": 1.0,
+        "positive_rate": 1.0,
+        "score_rows": 180,
+        "scored_negative": 90,
+        "scored_phones": 180,
+        "scored_positive": 90,
+        "scored_utterances": 180,
+        "speakers": 150,
+        "total_phones": 4356,
+        "unannotated_phones": 4176,
+        "unscored_negative": 0,
+        "unscored_phones": 0,
+        "unscored_positive": 0,
+        "utterances": 180
+      },
+      "metrics": {
+        "auroc": 0.6969135802469136,
+        "average_precision": 0.7195960129944873,
+        "f1": 0.6812227074235808,
+        "fn": 12,
+        "fp": 61,
+        "fpr": 0.6777777777777778,
+        "precision": 0.5611510791366906,
+        "recall": 0.8666666666666667,
+        "tn": 29,
+        "tp": 78
+      }
+    },
+    "threshold": {
+      "criterion": "max_f1",
+      "decision_rule": "error_score >= threshold",
+      "selected_on": "dev",
+      "tie_breaker": "higher_finite_threshold",
+      "value": 45.567706409634816
+    }
+  },
+  "method": "negative_target_hmm_forward_log_likelihood_per_frame",
+  "models_sha256": {
+    "english_us_arpa.dict": "e8c6c7b036ae2b7c78d2768b8dc6b1f9359175b842956d00b48c53c9c332e6b0",
+    "english_us_arpa.zip": "d35ce271ded357d833d2f4b8d1041dc3748b9538567ba13f2c697f4e4126711b",
+    "korean_mfa.dict": "75683f4dc2a7dd95295a068206d248a30bd2f4f2231fd4449210c91d1e78150b",
+    "korean_mfa.zip": "46f7a73ab46828c679562b160e0577beecfb4a9a827efe5ab392aee947451a4d"
+  },
+  "software": {
+    "Python": "3.12.12",
+    "g2pK2": "0.0.3",
+    "scikit-learn": "1.9.1"
+  }
+}

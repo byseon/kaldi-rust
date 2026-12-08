@@ -1,5 +1,7 @@
 # Goodness of Pronunciation on SpeechOcean762
 
+For error detection from only the recording and reading prompt, see the [English and Korean blind baseline](BLIND.md).
+
 Compare the Rust `compute-gop` executable to upstream Kaldi on identical inputs, then compare the two pronunciation-scoring methods to expert phone-accuracy ratings on the official English test split. No model is fitted to the test ratings.
 
 To train a phone assessor and compare its predictions with expert ratings, follow the [stage 14 and MixGoP tutorial](STAGE14.md). It covers both official splits, a CPU benchmark and a Korean learner diagnostic.
