@@ -48,11 +48,11 @@ for lang in en ko; do
   done
   uv run python "$recipe/blind_eval.py" \
     "$data/dev.scores.jsonl" "$data/dev.gold.jsonl" \
-    "$data/test.scores.jsonl" "$data/test.gold.jsonl" "$data/report.json"
+    "$data/test.scores.jsonl" "$data/test.gold.jsonl" "$data/report.json" --max-dev-fpr 0.01
 done
 ```
 
-The threshold maximizes development-set F1 for each language. Evaluation applies it to held-out speakers. English labels flag expert phone accuracy below 2 in SpeechOcean762. Korean labels mark one site per utterance in matched substitution and control pairs selected for M3.4. The balanced sample supports a comparison on these sites. Estimating a false-alert rate in ordinary learner speech needs a representative corpus with independently annotated errors.
+The evaluator selects two thresholds per language on development speakers. One maximizes F1 and one limits false alarms. Both stay fixed for held-out speakers. English labels flag expert phone accuracy below 2 in SpeechOcean762. Korean labels mark one site per utterance in matched substitution and control pairs selected for M3.4. The balanced sample supports a comparison on these sites. Estimating a false-alert rate in ordinary learner speech needs a representative corpus with independently annotated errors.
 
 
 ## Measured held-out results
@@ -65,6 +65,23 @@ Each language used its own development threshold. English used the first utteran
 | Korean, 150 speakers | 180 / 180 | 78 / 90 | 61 / 90 | 0.681 | 0.720 | 0.697 |
 
 On English the threshold flagged almost every scored phone. Three utterances with out-of-dictionary words accounted for 51 unevaluated sites. A further 770 sites fell in words where the dictionary and annotated phone sequences differed after removing stress. On Korean the test data contained equal numbers of errors and controls by design. These results measure a target-only acoustic baseline with high false-alarm rates. They cover phone-level flags and do not identify the substitute phone or validate insertion and deletion detection.
+
+### Limiting warnings on correct phones
+
+Use `--max-dev-fpr 0.01` on the evaluator to set an empirical false-alarm budget of one warning per 100 scored normal phones on development speakers. This additional operating point uses only the development negatives to set the cutoff. The maximum-F1 result above remains available. A new speaker population can have a different false-alarm rate.
+
+| Development false-alarm budget | English false alarms | English errors found | Korean false alarms | Korean errors found |
+| --- | ---: | ---: | ---: | ---: |
+| 1% | 9 / 1,356 (0.66%) | 6 / 292 (2.05%) | 0 / 90 (0%) | 8 / 90 (8.89%) |
+| 5% | 63 / 1,356 (4.65%) | 22 / 292 (7.53%) | 10 / 90 (11.11%) | 30 / 90 (33.33%) |
+
+In English, 6 of the 15 warnings at the 1% budget corresponded to a labeled error (40% precision). A low false-alarm rate per normal phone can still produce many incorrect warnings as a share of all warnings.
+
+The Korean development set contains 45 scored controls. A 1% budget therefore permits zero development false alarms. The 90 held-out controls give an initial check, with substantial uncertainty about the true rate. Counts in the table describe scored sites. Coverage and the positive/negative criteria are the same as above.
+
+**Comparison with published detectors.** On the 1,648 scored English test phones, 292 had an average accuracy rating below 2. Only 52 of those phones carried an explicit `mispronunciations` annotation in the corpus authors’ extended `resource/scores.json`. Treating only the explicitly marked sites as positive gave this score an AUROC of 0.573 and an AP of 0.040 on the same subset. Expert grading and the presence of a transcribed error are different endpoints. The HMamba study reports 64.35% precision, 63.41% recall and 63.85% F1 for mispronunciation detection on the SpeechOcean762 test set, using learned speech features, canonical phones and a supervised detection objective. Comparing models directly requires the same utterances, labels, handling of unaligned sites and evaluation code. [Dataset annotation guide](https://github.com/jimbozhang/speechocean762/blob/main/README.md) · [HMamba, Table 3](https://aclanthology.org/2025.naacl-long.98/)
+
+An English diagnostic on those same 1,648 sites subtracted each target phone’s median score on correctly graded development phones. We pooled ARPAbet stress variants and used the global development median for phones with fewer than ten controls. Thirty phone types had sufficient controls. Test AUROC increased from 0.500 to 0.549 and AP from 0.196 to 0.235 for the rating-below-2 endpoint. Phone-specific score scales explain part of the poor ranking. The operating points above use the original raw score.
 
 For reproducibility, retain the generated utterance order. The verified MFA acoustic archives specify MFCC dithering. A different batch order can change acoustic likelihoods. In the fixed order an independent scoring pass reproduced all 25,600 aligned Korean phone scores across development and test. Only the 270 annotated sites entered the evaluation.
 

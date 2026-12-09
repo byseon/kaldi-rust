@@ -1,5 +1,42 @@
 {
   "en": {
+    "conservative_operating_point": {
+      "dev": {
+        "auroc": 0.5253289229168215,
+        "average_precision": 0.23006424837448008,
+        "f1": 0.06315789473684211,
+        "fn": 255,
+        "fp": 12,
+        "fpr": 0.009811937857726901,
+        "precision": 0.42857142857142855,
+        "recall": 0.03409090909090909,
+        "tn": 1211,
+        "tp": 9
+      },
+      "test": {
+        "auroc": 0.4996135895260032,
+        "average_precision": 0.19631309884837356,
+        "f1": 0.03908794788273615,
+        "fn": 286,
+        "fp": 9,
+        "fpr": 0.00663716814159292,
+        "precision": 0.4,
+        "recall": 0.02054794520547945,
+        "tn": 1347,
+        "tp": 6
+      },
+      "threshold": {
+        "comparator": ">",
+        "criterion": "max_dev_fpr",
+        "decision_rule": "error_score > threshold",
+        "dev_negative_count": 1223,
+        "max_dev_fp": 12,
+        "max_dev_fpr": 0.01,
+        "selected_on": "dev_negatives",
+        "test_fpr_policy": "measured_not_guaranteed",
+        "value": 70.73400356341153
+      }
+    },
     "dev": {
       "coverage": {
         "eligible_negative": 1959,
@@ -89,6 +126,43 @@
     }
   },
   "ko": {
+    "conservative_operating_point": {
+      "dev": {
+        "auroc": 0.7446913580246914,
+        "average_precision": 0.7581028378324766,
+        "f1": 0.2,
+        "fn": 40,
+        "fp": 0,
+        "fpr": 0.0,
+        "precision": 1.0,
+        "recall": 0.1111111111111111,
+        "tn": 45,
+        "tp": 5
+      },
+      "test": {
+        "auroc": 0.6969135802469136,
+        "average_precision": 0.7195960129944873,
+        "f1": 0.16326530612244897,
+        "fn": 82,
+        "fp": 0,
+        "fpr": 0.0,
+        "precision": 1.0,
+        "recall": 0.08888888888888889,
+        "tn": 90,
+        "tp": 8
+      },
+      "threshold": {
+        "comparator": ">",
+        "criterion": "max_dev_fpr",
+        "decision_rule": "error_score > threshold",
+        "dev_negative_count": 45,
+        "max_dev_fp": 0,
+        "max_dev_fpr": 0.01,
+        "selected_on": "dev_negatives",
+        "test_fpr_policy": "measured_not_guaranteed",
+        "value": 71.99191956346233
+      }
+    },
     "dev": {
       "coverage": {
         "eligible_negative": 45,

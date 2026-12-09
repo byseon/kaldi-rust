@@ -263,3 +263,99 @@ def test_integrity_and_validation_rejections(tmp_path: Path) -> None:
             dg,
         )
     assert dg.read_text(encoding="utf-8") == orig
+
+
+def test_conservative_operating_point(tmp_path: Path) -> None:
+    ph = ["A", "B", "C", "D", "E", "F", "G"]
+    dg = _w(
+        tmp_path / "dg.jsonl",
+        [_gold("d1", "sd1", [("ties", list(zip(ph, [False] * 5 + [True, True])))])],
+    )
+    ds = _w(
+        tmp_path / "ds.jsonl",
+        [_score("d1", [("ties", list(zip(ph, [0.9, 0.5, 0.5, 0.5, 0.1, 0.5, 0.95])))])],
+    )
+    tg = _w(
+        tmp_path / "tg.jsonl",
+        [_gold("t1", "st1", [("go", [("G", False), ("OW", True)])])],
+    )
+    ts1 = _w(tmp_path / "ts1.jsonl", [_score("t1", [("go", [("G", 0.99), ("OW", 0.1)])])])
+    ts2 = _w(tmp_path / "ts2.jsonl", [_score("t1", [("go", [("G", -1.0), ("OW", 2.0)])])])
+
+    r_tie = blind_eval.evaluate(ds, dg, ts1, tg, tmp_path / "tie.json", max_dev_fpr=0.4)
+    cop = r_tie["conservative_operating_point"]
+    assert r_tie["threshold"]["value"] == 0.95 and cop["threshold"] == {
+        "value": 0.5,
+        "selected_on": "dev_negatives",
+        "criterion": "max_dev_fpr",
+        "max_dev_fpr": 0.4,
+        "max_dev_fp": 2,
+        "dev_negative_count": 5,
+        "comparator": ">",
+        "decision_rule": "error_score > threshold",
+        "test_fpr_policy": "measured_not_guaranteed",
+    }
+    dm, tm = cop["dev"], cop["test"]
+    assert (dm["tp"], dm["fp"], dm["tn"], dm["fn"], dm["precision"], dm["recall"], dm["f1"], dm["fpr"]) == (
+        1, 1, 4, 1, 0.5, 0.5, 0.5, 0.2
+    )
+    assert (tm["tp"], tm["fp"], tm["tn"], tm["fn"], tm["fpr"]) == (0, 1, 0, 1, 1.0)
+
+    r_t2 = blind_eval.evaluate(ds, dg, ts2, tg, tmp_path / "t2.json", max_dev_fpr=0.4)
+    assert (
+        r_t2["conservative_operating_point"]["threshold"] == cop["threshold"]
+        and r_t2["conservative_operating_point"]["dev"] == cop["dev"]
+        and r_t2["conservative_operating_point"]["test"]["fpr"] == 0.0
+    )
+    ds_pos = _w(
+        tmp_path / "ds_pos.jsonl",
+        [_score("d1", [("ties", list(zip(ph, [0.9, 0.5, 0.5, 0.5, 0.1, 0.0, 0.2])))])],
+    )
+    r_pos = blind_eval.evaluate(ds_pos, dg, ts1, tg, tmp_path / "pos.json", max_dev_fpr=0.4)
+    assert r_pos["conservative_operating_point"]["threshold"] == cop["threshold"]
+
+    r_def = blind_eval.evaluate(ds, dg, ts1, tg, tmp_path / "def.json")
+    assert (
+        r_def["conservative_operating_point"]["threshold"]["value"],
+        r_def["conservative_operating_point"]["threshold"]["max_dev_fp"],
+        r_def["conservative_operating_point"]["dev"]["fpr"],
+    ) == (0.9, 0, 0.0)
+
+    out0 = tmp_path / "zero.json"
+    subprocess.run(
+        [sys.executable, str(SCRIPT), str(ds), str(dg), str(ts1), str(tg), str(out0), "--max-dev-fpr", "0"],
+        check=True,
+    )
+    r0 = json.loads(out0.read_text(encoding="utf-8"))
+    assert (
+        r0["conservative_operating_point"]["threshold"]["max_dev_fpr"],
+        r0["conservative_operating_point"]["threshold"]["value"],
+        r0["conservative_operating_point"]["dev"]["fp"],
+    ) == (0.0, 0.9, 0)
+
+    ds_hi = _w(
+        tmp_path / "ds_hi.jsonl",
+        [_score("d1", [("ties", list(zip(ph, [sys.float_info.max, 0.5, 0.5, 0.5, 0.1, 0.5, 0.9])))])],
+    )
+    r_hi = blind_eval.evaluate(ds_hi, dg, ts1, tg, tmp_path / "hi.json", max_dev_fpr=0.0)
+    dh = r_hi["conservative_operating_point"]["dev"]
+    assert r_hi["conservative_operating_point"]["threshold"]["value"] == sys.float_info.max
+    assert (dh["tp"], dh["fp"], dh["tn"], dh["fn"], dh["precision"], dh["recall"], dh["f1"], dh["fpr"]) == (
+        0, 0, 5, 2, 0.0, 0.0, 0.0, 0.0
+    )
+
+    y100, s100 = [0] * 100 + [1], [float(i) for i in range(100)] + [100.0]
+    thr, max_fp, n_neg = blind_eval.select_fpr_threshold(y100, s100, 0.29)
+    assert (thr, max_fp, n_neg) == (70.0, 29, 100)
+    assert blind_eval.compute_metrics(y100, s100, thr, strict=True)["fp"] == 29
+    assert blind_eval.compute_metrics(y100, s100, thr)["fp"] == 30
+
+    for bad in (-0.01, 1.0, 1.5, float("nan"), float("inf"), float("-inf"), True, False):
+        with pytest.raises(ValueError):
+            blind_eval.evaluate(ds, dg, ts1, tg, tmp_path / "bad.json", max_dev_fpr=bad)
+    res = subprocess.run(
+        [sys.executable, str(SCRIPT), str(ds), str(dg), str(ts1), str(tg), str(tmp_path / "bad_cli.json"), "--max-dev-fpr", "1.0"],
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode != 0 and not (tmp_path / "bad.json").exists() and not (tmp_path / "bad_cli.json").exists()

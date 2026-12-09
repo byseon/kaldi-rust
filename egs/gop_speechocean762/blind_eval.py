@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterator, Sequence
+from fractions import Fraction
 import json
 import math
+import operator
 from pathlib import Path
 import re
 import sys
@@ -245,11 +247,31 @@ def select_threshold(y_true: list[int], y_score: list[float]) -> float:
     return best_thr
 
 
+def select_fpr_threshold(
+    y_true: list[int], y_score: list[float], max_dev_fpr: float = 0.01
+) -> tuple[float, int, int]:
+    """Choose a cutoff on development controls. Scores tied at the cutoff stay unflagged."""
+    if (
+        isinstance(max_dev_fpr, bool)
+        or not isinstance(max_dev_fpr, (int, float))
+        or not math.isfinite(max_dev_fpr)
+        or not (0.0 <= max_dev_fpr < 1.0)
+    ):
+        raise ValueError("max_dev_fpr must be a finite number in [0, 1)")
+    neg_scores = [float(s) for y, s in zip(y_true, y_score) if y == 0]
+    if not neg_scores or not all(math.isfinite(s) for s in neg_scores):
+        raise ValueError("Requires finite negative scored phones")
+    neg_scores.sort(reverse=True)
+    max_fp = math.floor(len(neg_scores) * Fraction(str(max_dev_fpr)))
+    return neg_scores[max_fp], max_fp, len(neg_scores)
+
+
 def compute_metrics(
-    y_true: list[int], y_score: list[float], threshold: float
+    y_true: list[int], y_score: list[float], threshold: float, strict: bool = False
 ) -> dict[str, Any]:
-    tp = sum(y == 1 and s >= threshold for y, s in zip(y_true, y_score))
-    fp = sum(y == 0 and s >= threshold for y, s in zip(y_true, y_score))
+    cmp = operator.gt if strict else operator.ge
+    tp = sum(y == 1 and cmp(s, threshold) for y, s in zip(y_true, y_score))
+    fp = sum(y == 0 and cmp(s, threshold) for y, s in zip(y_true, y_score))
     tn, fn = len(y_true) - sum(y_true) - fp, sum(y_true) - tp
     return {
         "tp": tp,
@@ -271,6 +293,7 @@ def evaluate(
     test_scores: str | Path,
     test_gold: str | Path,
     output: str | Path,
+    max_dev_fpr: float = 0.01,
 ) -> dict[str, Any]:
     ds_p, dg_p, ts_p, tg_p, out_p = map(
         Path, (dev_scores, dev_gold, test_scores, test_gold, output)
@@ -293,6 +316,7 @@ def evaluate(
     ds, ts = load_scores(ds_p, set(dg)), load_scores(ts_p, set(tg))
     dev_y, dev_s, dev_cov = align_split(dg, ds, "dev")
     threshold = select_threshold(dev_y, dev_s)
+    fpr_thr, max_dev_fp, dev_neg_n = select_fpr_threshold(dev_y, dev_s, max_dev_fpr)
     test_y, test_s, test_cov = align_split(tg, ts, "test")
     report = {
         "inputs": {
@@ -316,6 +340,21 @@ def evaluate(
             "coverage": test_cov,
             "metrics": compute_metrics(test_y, test_s, threshold),
         },
+        "conservative_operating_point": {
+            "threshold": {
+                "value": fpr_thr,
+                "selected_on": "dev_negatives",
+                "criterion": "max_dev_fpr",
+                "max_dev_fpr": max_dev_fpr,
+                "max_dev_fp": max_dev_fp,
+                "dev_negative_count": dev_neg_n,
+                "comparator": ">",
+                "decision_rule": "error_score > threshold",
+                "test_fpr_policy": "measured_not_guaranteed",
+            },
+            "dev": compute_metrics(dev_y, dev_s, fpr_thr, strict=True),
+            "test": compute_metrics(test_y, test_s, fpr_thr, strict=True),
+        },
     }
     out_p.parent.mkdir(parents=True, exist_ok=True)
     out_p.write_text(
@@ -331,6 +370,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     for name in ("dev_scores", "dev_gold", "test_scores", "test_gold", "output"):
         parser.add_argument(name)
+    parser.add_argument(
+        "--max-dev-fpr",
+        type=float,
+        default=0.01,
+        help="Experimental dev-negative FPR cap in [0, 1); test FPR is measured, not guaranteed (default: 0.01).",
+    )
     evaluate(**vars(parser.parse_args(argv)))
     return 0
 
