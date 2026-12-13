@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 import json
 import sys
+import zipfile
 from pathlib import Path
 import pytest
 
@@ -220,3 +221,101 @@ def test_dict_vs_external_oov_reuse_and_failures(tmp_path: Path, monkeypatch):
         ([], "missing_audio"),
     ]
     assert rows[3]["error"] is None and len(rows[3]["words"]) == 2
+
+
+def _write_mfa_zip(path: Path, meta: dict | str, member: str = "meta.json") -> Path:
+    body = meta if isinstance(meta, str) else json.dumps(meta, ensure_ascii=False)
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr(member, body)
+    return path
+
+
+@pytest.mark.parametrize(("other", "margin"), [(-44, -1.0), (-40, 0.0), (-32, 2.0)])
+def test_margin_signed_per_frame(other, margin):
+    candidates = [("AA0", -40), ("AA1", -10), ("EH0", other), ("T", other)]
+    phone = {"phone": "AA0_B", "frame_count": 4, "candidates": [
+        {"phones": [p], "forward_log_score": score} for p, score in candidates
+    ]}
+    assert blind_score._phone_margin_score(phone, "en-US") == {
+        "target_nll": 10.0, "error_score": margin, "best_alternative_phone": "EH0"
+    }
+    phone["candidates"] = phone["candidates"][:2]
+    assert blind_score._phone_margin_score(phone, "en-US") == {
+        "target_nll": 10.0, "error_score": None, "best_alternative_phone": None
+    }
+    phone["candidates"][0]["forward_log_score"] = float("nan")
+    assert all(v is None for v in blind_score._phone_margin_score(phone, "en-US").values())
+
+
+def test_mfa_inventory_validation_and_english_stress(tmp_path: Path):
+    en_zip = _write_mfa_zip(
+        tmp_path / "en.zip",
+        {
+            "phones": ["T", "AA1", "AA0", "AA1", "AE1", "sil", "spn", "UNK"],
+            "oov_phone": "UNK",
+            "optional_silence_phone": "sil",
+        },
+    )
+    phones = blind_score._read_mfa_phones(en_zip)
+    assert phones == ["AA0", "AA1", "AE1", "T"]
+    nested = _write_mfa_zip(
+        tmp_path / "nested.zip", {"phones": ["b", "a"]}, member="model/meta.json"
+    )
+    assert blind_score._read_mfa_phones(nested) == ["a", "b"]
+
+    for tag in ("en", "en-US", "en_GB", "EN"):
+        assert blind_score._build_phone_alternatives(phones, tag) == {
+            "AA0": ["AE1", "T"],
+            "AA1": ["AE1", "T"],
+            "AE1": ["AA0", "AA1", "T"],
+            "T": ["AA0", "AA1", "AE1"],
+        }
+    for tag in ("ko", "zh"):
+        assert blind_score._build_phone_alternatives(phones, tag) == {
+            "AA0": ["AA1", "AE1", "T"],
+            "AA1": ["AA0", "AE1", "T"],
+            "AE1": ["AA0", "AA1", "T"],
+            "T": ["AA0", "AA1", "AE1"],
+        }
+    assert blind_score._build_phone_alternatives(["AA0", "AA1", "AA2"], "en") == {
+        "AA0": [],
+        "AA1": [],
+        "AA2": [],
+    }
+
+    raw = tmp_path / "raw.zip"
+    raw.write_bytes(b"not-a-zip")
+    with pytest.raises(ValueError):
+        blind_score._read_mfa_phones(raw)
+    nometa = tmp_path / "nometa.zip"
+    with zipfile.ZipFile(nometa, "w"):
+        pass
+    with pytest.raises(ValueError):
+        blind_score._read_mfa_phones(nometa)
+    with pytest.raises(ValueError):
+        blind_score._read_mfa_phones(_write_mfa_zip(tmp_path / "badjson.zip", "{bad"))
+    for i, bad_meta in enumerate(
+        (
+            {},
+            {"phones": []},
+            {"phones": "K"},
+            {"phones": ["sil", "spn"]},
+            {"phones": ["K", ""]},
+            {"phones": ["K", "K T"]},
+            {"phones": ["K", "K_B"]},
+            {"phones": ["K", 1]},
+        )
+    ):
+        with pytest.raises(ValueError):
+            blind_score._read_mfa_phones(
+                _write_mfa_zip(tmp_path / f"bad_{i}.zip", bad_meta)
+            )
+
+
+def test_alternatives_follow_language_for_dictionary_and_g2p_tokens():
+    inventories = {"en": {"T": ["D"]}, "ko": {"t": ["tʰ"]}}
+    words = [{"word": "tea", "lang": "en"}, {"word": "티", "lang": "ko"}]
+    tokens = blind_score._build_tokens(words, {"en": {"tea": "T IY1"}}, {"ko": "g2pk2"}, inventories)
+    assert tokens[0]["phone_alternatives"] == inventories["en"]
+    assert tokens[1]["phone_alternatives"] == inventories["ko"]
+    assert "pronunciations" not in tokens[1]

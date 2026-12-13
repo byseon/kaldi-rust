@@ -66,6 +66,40 @@ Each language used its own development threshold. English used the first utteran
 
 On English the threshold flagged almost every scored phone. Three utterances with out-of-dictionary words accounted for 51 unevaluated sites. A further 770 sites fell in words where the dictionary and annotated phone sequences differed after removing stress. On Korean the test data contained equal numbers of errors and controls by design. These results measure a target-only acoustic baseline with high false-alarm rates. They cover phone-level flags and do not identify the substitute phone or validate insertion and deletion detection.
 
+### Comparing a target phone with its strongest alternative
+
+Pass `--score-method best-alternative-margin` to `blind_score.py` to score substitutions. For each aligned phone, the scorer keeps the frame interval, neighboring phone context and word position fixed. It scores the target and each competing speech phone from the same acoustic model with the HMM forward algorithm. The error score is
+
+```text
+(best alternative forward log-likelihood − target forward log-likelihood) / frame count
+```
+
+For example, over 10 frames a target score of −440 and a strongest alternative score of −430 give a margin of +1.0. If the target scores −420 on those frames, the margin is −1.0. A positive margin favors an alternative. The threshold for issuing a warning is selected on development speakers. The field `best_alternative_phone` records the model's hypothesis.
+
+The English model declares 69 speech symbols (39 base phones). Other stress variants of the target vowel are excluded as competitors because the English evaluation pools stress. All stress variants of other phones can compete. The Korean model declares 108 speech symbols. Its length and articulation distinctions are preserved. Candidate selection uses model metadata and the target transcript.
+
+To reproduce both operating points, run the scoring loop above once with its default settings. Repeat it with `--score-method best-alternative-margin`, writing the second pass to `$data/$split.margin.jsonl`. For each language, run the same evaluator on the margin files:
+
+```sh
+uv run python "$recipe/blind_eval.py" \
+  "$data/dev.margin.jsonl" "$data/dev.gold.jsonl" \
+  "$data/test.margin.jsonl" "$data/test.gold.jsonl" \
+  "$data/margin-report.json" --max-dev-fpr 0.01
+```
+
+Both methods scored the same 1,648 English and 180 Korean annotated test sites. Each method used its own language-specific threshold, fixed at a 1% development false-alarm budget. An error score strictly above that threshold triggers a warning.
+
+| Held-out set | Score | Errors detected | False alarms | Precision | Recall | Observed false-alarm rate |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| English | Target likelihood | 6 / 292 | 9 / 1,356 | 40.00% | 2.05% | 0.66% |
+| English | Best alternative margin | 9 / 292 | 12 / 1,356 | 42.86% | 3.08% | 0.88% |
+| Korean | Target likelihood | 8 / 90 | 0 / 90 | 100.00% | 8.89% | 0.00% |
+| Korean | Best alternative margin | 42 / 90 | 3 / 90 | 93.33% | 46.67% | 3.33% |
+
+English precision rose by 2.86 percentage points and recall by 1.03 points. Three additional detections came with three additional false alarms in aggregate. Korean recall rose by 37.78 points and precision fell by 6.67 points. Both Korean thresholds produced zero warnings on the 45 development controls. On new speakers the margin exceeded the 1% target. The balanced Korean probe measures performance at selected substitution and control sites. Its precision depends on that sampling design.
+
+The independent target-only run reproduced the earlier report. The target score computed during the margin run also matched on every aligned phone. Each language’s `best_alternative_margin` entry includes both cutoffs and confusion matrices. [Aggregate results](blind-results.json)
+
 ### Limiting warnings on correct phones
 
 Use `--max-dev-fpr 0.01` on the evaluator to set an empirical false-alarm budget of one warning per 100 scored normal phones on development speakers. This additional operating point uses only the development negatives to set the cutoff. The maximum-F1 result above remains available. A new speaker population can have a different false-alarm rate.
