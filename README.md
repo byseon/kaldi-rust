@@ -293,6 +293,8 @@ uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.json \
 
 #### Batch alignment
 
+To align a reading prompt and an ASR hypothesis independently on the same WAV, see [paired transcript alignment](docs/transcript-alignment.md). For a target-only error detector and its English and Korean evaluation, see the [blind scoring recipe](egs/gop_speechocean762/BLIND.md).
+
 Save the following as `recordings.jsonl`, with one JSON object per recording and a distinct output path on each line. Use UTF-8. Use `text` for inline tagged words or `transcript` for a tagged text or per-word JSON file. Paths in the manifest are relative to its directory.
 
 ```jsonl
