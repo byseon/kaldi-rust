@@ -1,0 +1,67 @@
+name: MFA wheel compatibility
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/mfa-compatibility.yml'
+      - 'tools/*mfa*'
+      - 'python/kaldi_rust/mfa*.py'
+      - 'pyproject.toml'
+      - 'Cargo.toml'
+      - 'tests/test_mfa*.py'
+permissions:
+  contents: read
+jobs:
+  align:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+        python: ['3.11', '3.12', '3.13']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build core and runtime
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tools"
+          source "$RUNNER_TEMP/tools/bin/activate"
+          python -m pip install uv
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+          uv python install "${{ matrix.python }}"
+          uv run --no-project --python "${{ matrix.python }}" python -m unittest discover -s tests -p test_mfa_packaging.py
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            uv build --wheel --python "${{ matrix.python }}" --out-dir wheels
+            tools/build_mfa_macos.sh "$RUNNER_TEMP/native" wheels "${{ matrix.python }}"
+          else
+            uvx --with ziglang==0.13.0 maturin build --release --zig --target x86_64-unknown-linux-gnu --compatibility manylinux_2_28 --out wheels
+            uv run --no-project --python "${{ matrix.python }}" --with wheel --with packaging python tools/build_mfa_wheel.py --output wheels
+          fi
+      - name: Install wheels and align Mini LibriSpeech
+        shell: bash
+        run: |
+          uv venv --python "${{ matrix.python }}" .smoke
+          source .smoke/bin/activate
+          uv pip install --only-binary :all: --find-links wheels 'kaldi-rust[mfa]==0.1.0a7'
+          uv pip check
+          test "$(mfa version)" = 3.4.4
+          python -m unittest discover -s tests -p test_mfa_runtime.py
+          mkdir corpus
+          clip=1272-135031-0012
+          curl -fLsS --retry 3 https://www.openslr.org/resources/31/dev-clean-2.tar.gz -o dev.tar.gz
+          tar -xOf dev.tar.gz "LibriSpeech/dev-clean-2/1272/135031/$clip.flac" > "corpus/$clip.flac"
+          echo 'where is my brother now' > "corpus/$clip.lab"
+          curl -fLsS --retry 3 https://github.com/MontrealCorpusTools/mfa-models/releases/download/acoustic-english_us_arpa-v3.0.0/english_us_arpa.zip -o english.zip
+          printf '%b\n' 'brother\tB R AH1 DH ER0' 'is\tIH0 Z' 'is\tIH1 Z' 'my\tM AY1' 'now\tN AW1' 'where\tHH W EH1 R' 'where\tW EH1 R' > english.dict
+          mfa align corpus english.dict english.zip grids --num_jobs 1 --single_speaker
+          python - <<'PY'
+          from pathlib import Path
+          from praatio import textgrid
+          grid, = Path("grids").rglob("*.TextGrid")
+          tg = textgrid.openTextgrid(str(grid), includeEmptyIntervals=False)
+          assert [x.label for x in tg.getTier("words").entries] == "where is my brother now".split()
+          assert tg.getTier("phones").entries
+          PY

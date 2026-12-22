@@ -4,19 +4,46 @@ The wheel aligns one recording or an MFA corpus with a diagonal GMM or a matchin
 
 ## Runtime
 
-The `kaldi-rust` wheel for CPython 3.12 on Apple Silicon with macOS 26 or later includes the `mfa` executable, upstream MFA 3.4.4, Kalpy 0.10.6, Pynini 2.1.7 and their CPU libraries. The `[mfa]` extra installs MFA’s ordinary Python dependencies from PyPI. In a new project directory outside the kaldi-rust checkout, run the following commands.
+The 0.1.0a7 core owns the `mfa` command. Its `[mfa]` extra requires a matching
+`kaldi-rust-mfa` runtime with private MFA 3.4.4 and a dependency on Kalpy 0.10.7.
+Apple Silicon macOS 14+ uses a bundled Pynini 2.1.7 and OpenFst 1.8.4.
+Linux x86_64 (glibc 2.28+) uses Pynini from PyPI and imports the alignment CSVs
+with Python's sqlite3 module. Both target CPython 3.11, 3.12 and 3.13.
+
+Use a fresh environment so only one package owns the command. Pin the local build
+to prevent fallback to an older release if a compatible runtime is unavailable.
 
 ```sh
-uv init --python 3.12
-uv add 'kaldi-rust[mfa]'
-uv run mfa version
+uv venv --python 3.11 .venv
+source .venv/bin/activate
+uv pip install --only-binary :all: --find-links ./dist 'kaldi-rust[mfa]==0.1.0a7'
+mfa version
+mfa align ./corpus english.dict english_us_arpa.zip ./grids
 ```
 
-In an existing project that already declares this dependency, run `uv sync`. With the corpus, dictionary and acoustic model in place, run `uv run mfa align ./corpus english.dict english_us_arpa.zip ./grids`. [Example inputs and output](../README.md#align-speech-with-montreal-forced-aligner)
+Expect `3.4.4`. The upstream MFA package is private and does not appear separately
+in `uv pip list`. Models and dictionaries are separate downloads. The align command
+uses the Rust worker. Other commands delegate to upstream MFA.
 
-uv selects the platform wheel for the running interpreter from PyPI. It requires no first-run download, Conda installation, C++ compiler or existing Kaldi installation. A model and dictionary can be passed as local files. The package uses the upstream MFA CLI for corpus setup and Praat export. `mfa align` installs this project's graph compiler and acoustic alignment worker for that invocation. Other MFA subcommands delegate to the upstream CLI. Only the alignment workflow has been verified here. A model trained with `kaldi-rust` can be packaged using `uv run python -m kaldi_rust.mfa_model`.
+### Build the MFA wheel
 
-The distribution build is documented in [the macOS builder](../tools/build_mfa_macos.sh). It compiles CPU libraries used by Kalpy for upstream functionality such as archive and interval handling. The Rust extension builds each fixed-transcript search graph and performs forced alignment.
+From the repository root with Rust and uv, build the core and the runtime.
+On an Apple Silicon Mac with Xcode command-line tools, use a new build directory.
+Omit the final Python version to build all three runtimes.
+
+```sh
+uv build --wheel --python 3.11 --out-dir dist
+./tools/build_mfa_macos.sh target/mfa-native-build dist 3.11
+```
+
+On Linux x86_64, build the portable core with Zig and assemble the runtime
+using the pinned MFA wheel. The runtime builder writes its download in the
+current directory.
+
+```sh
+uvx --with ziglang==0.13.0 maturin build --release --zig --target x86_64-unknown-linux-gnu --compatibility manylinux_2_28 --out dist
+uv run --no-project --python 3.11 --with wheel --with packaging python tools/build_mfa_wheel.py --output dist
+```
 
 ## Public PyPI installation check
 
@@ -140,7 +167,7 @@ By default, `kaldi-rust-multilingual-align` resolves each non-manual token from 
 
 #### Setup in a fresh uv environment
 
-The MFA native bindings target Apple Silicon (`arm64`) macOS 26 or later with CPython 3.12. In a new project directory, pin Python 3.12 and install a local candidate wheel with `[mfa]` plus whichever G2P extras you need (verified runtime versions: CPython 3.12.12, `espeakng-loader` 0.2.4, `g2pk2` 0.0.3, `epitran` 1.35.3):
+The MFA runtime targets Apple Silicon macOS 14+ and Linux x86_64 with glibc 2.28+ on CPython 3.11–3.13. In a new project directory, pin Python 3.12 and install a local candidate wheel with `[mfa]` plus whichever G2P extras you need (verified runtime versions: CPython 3.12.12, `espeakng-loader` 0.2.4, `g2pk2` 0.0.3, `epitran` 1.35.3):
 
 ```sh
 uv init --python 3.12

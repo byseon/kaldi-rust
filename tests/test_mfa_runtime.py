@@ -31,10 +31,12 @@ class RuntimeTests(unittest.TestCase):
         self.assertNotIn('/private/prefix/bin', env['PATH'].split(os.pathsep))
         self.assertEqual(env.get('DYLD_LIBRARY_PATH'), before.get('DYLD_LIBRARY_PATH'))
 
-    @unittest.skipUnless(all(importlib.util.find_spec(p) for p in (
+    @unittest.skipUnless(runtime._vendor() or all(importlib.util.find_spec(p) for p in (
         'montreal_forced_aligner', '_kalpy', 'pynini', 'pgvector',
     )), 'requires MFA and its native bindings')
     def test_stock_mfa_finds_all_startup_commands_in_the_rust_wheel(self):
+        self.addCleanup(setattr, sys, 'path', sys.path.copy())
+        runtime.activate()
         from montreal_forced_aligner import config
         from montreal_forced_aligner.utils import canary_kaldi_bins, check_third_party
 
