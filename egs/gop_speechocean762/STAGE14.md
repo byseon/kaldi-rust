@@ -172,11 +172,11 @@ The labels support a transcription-based substitution test. For both training an
 
 ### Run the Korean probe locally
 
-Use a uv project with the MFA-enabled wheel for your platform, the `g2p-korean` dependencies, and the Korean MFA acoustic model and dictionary. The [alignment setup](../../README.md) covers the runtime and model installation. In each group, supply the AI Hub validation *label* and *audio* ZIPs. To train a mixture, also supply the two training ZIPs from that group. The script extracts just the recordings it scores into its output directory.
+Use a uv project with `kaldi-rust[mfa,g2p-korean]==0.1.0a7` and the Korean MFA acoustic model and dictionary. The [alignment setup](../../README.md) covers the runtime and model installation. In each group, supply the AI Hub validation *label* and *audio* ZIPs. To train a mixture, also supply the two training ZIPs from that group. The script extracts just the recordings it scores into its output directory.
 
 ```sh
 # Example for a group with both training and validation releases
-uv run kaldi-rust-mfa-runtime -- python "$recipe/korean_probe.py" \
+uv run python "$recipe/korean_probe.py" \
   "$val_labels" "$val_audio" "$ko_model" "$ko_dictionary" "$work/ko-en" \
   --train-labels "$train_labels" --train-wavs "$train_audio" --train-limit 150 --limit 45
 ```

@@ -4,57 +4,64 @@ The wheel aligns one recording or an MFA corpus with a diagonal GMM or a matchin
 
 ## Runtime
 
-The 0.1.0a7 core owns the `mfa` command. Its `[mfa]` extra requires a matching
-`kaldi-rust-mfa` runtime with private MFA 3.4.4 and a dependency on Kalpy 0.10.7.
-Apple Silicon macOS 26+ uses a bundled Pynini 2.1.7 and OpenFst 1.8.4.
-The Kalpy 0.10.7 wheel requires a libc++ symbol missing on macOS 15.8.3. The macOS runtime therefore requires macOS 26 even though Pynini can build on earlier versions.
-Linux x86_64 (glibc 2.28+) uses Pynini from PyPI and imports the alignment CSVs
-with Python's sqlite3 module. Both target CPython 3.11, 3.12 and 3.13.
+Install the `[mfa]` extra with CPython 3.11–3.13 on Apple Silicon macOS 26+
+or Linux x86_64 with glibc 2.28+. The extra installs official MFA 3.4.4,
+Kalpy 0.10.7 and pgvector. Linux obtains Pynini 2.1.7 from PyPI. Compatible
+macOS wheels include Pynini and OpenFst even without the extra. Kalpy requires
+a libc++ symbol missing from macOS 15.8.3.
 
-Use a fresh environment so only one package owns the command. Pin the local build
-to prevent fallback to an older release if a compatible runtime is unavailable.
+Use a fresh environment when upgrading from 0.1.0a6, which also owned `mfa`.
+For a uv project, follow the [project setup](../README.md#1-install-the-wheel-and-mfa)
+and use the `uv run` examples below. To test local wheels from the repository
+root, activate a virtual environment as shown here and omit `uv run` in later
+examples so project synchronization does not replace the installed wheel.
 
 ```sh
 uv venv --python 3.11 .venv
 source .venv/bin/activate
 uv pip install --only-binary :all: --find-links ./dist 'kaldi-rust[mfa]==0.1.0a7'
 mfa version
-mfa align ./corpus english.dict english_us_arpa.zip ./grids
+rust-mfa --version
+rust-mfa align ./corpus english.dict english_us_arpa.zip ./grids
 ```
 
-Expect `3.4.4`. The upstream MFA package is private and does not appear separately
-in `uv pip list`. Models and dictionaries are separate downloads. The align command
-uses the Rust worker. Other commands delegate to upstream MFA.
+The official `mfa align` uses upstream alignment. On minimal Linux systems it
+requires the system `sqlite3` command. The Rust corpus worker can import
+intervals with Python's sqlite3 module when that command is absent.
+Use `mfa model download` for models and dictionaries.
+
+| Rust command | Equivalent long command |
+| --- | --- |
+| `rust-mfa align` | `kaldi-rust-mfa-corpus-align` |
+| `rust-mfa align-one` | `kaldi-rust-mfa-align` |
+| `rust-mfa multilingual` | `kaldi-rust-multilingual-align` |
 
 ### Build the MFA wheel
 
-From the repository root with Rust and uv, build the core and the runtime.
+From the repository root with Rust and uv, build the ABI3 core first.
 On an Apple Silicon Mac with Xcode command-line tools, use a new build directory.
-Omit the final Python version to build all three runtimes.
+Omit the final Python version to build all three macOS wheels.
 
 ```sh
 uv build --wheel --python 3.11 --out-dir dist
 ./tools/build_mfa_macos.sh target/mfa-native-build dist 3.11
 ```
 
-On Linux x86_64, build the portable core with Zig and assemble the runtime
-using the pinned MFA wheel. The runtime builder writes its download in the
-current directory.
+On Linux x86_64 the ABI3 wheel is sufficient.
 
 ```sh
 uvx --with ziglang==0.13.0 maturin build --release --zig --target x86_64-unknown-linux-gnu --compatibility manylinux_2_28 --out dist
-uv run --no-project --python 3.11 --with wheel --with packaging python tools/build_mfa_wheel.py --output dist
 ```
 
-## Public PyPI installation check
+## Previous release verification (0.1.0a6)
 
 On Apple Silicon macOS 26.6.2 with CPython 3.12.12, a new uv environment with an empty download cache installed 0.1.0a6 using `uv pip install 'kaldi-rust[mfa]'` against public PyPI. `mfa version` returned 3.4.4. The ordinary `mfa align` command aligned LibriSpeech utterances 1272-135031-0012 and 1272-135031-0014 with the English US ARPA acoustic model. The worker logs reported two transcript graphs compiled in Rust and two Rust GMM alignments. The two TextGrids matched the stock MFA reference byte for byte, including all eight word intervals and 24 phone intervals. [PyPI release](https://pypi.org/project/kaldi-rust/0.1.0a6/) · [Publishing run](https://github.com/byseon/kaldi-rust/actions/runs/46585089136)
 
 ## Single-recording Rust decoding
 
 ```sh
-uv run kaldi-rust-mfa-align recording.wav transcript.lab english.dict mini-mono.zip gmm.TextGrid
-uv run kaldi-rust-mfa-align recording.wav transcript.lab english.dict mini-mono.zip chain.TextGrid \
+uv run rust-mfa align-one recording.wav transcript.lab english.dict mini-mono.zip gmm.TextGrid
+uv run rust-mfa align-one recording.wav transcript.lab english.dict mini-mono.zip chain.TextGrid \
   --chain-model /path/to/chain/final.raw
 ```
 
@@ -65,8 +72,8 @@ With `--chain-model`, provide the **same transition-model pdf mapping, tree and 
 ## Corpus Rust decoding
 
 ```sh
-uv run kaldi-rust-mfa-corpus-align ./corpus english.dict mini-mono.zip ./gmm-grids
-uv run kaldi-rust-mfa-corpus-align ./corpus english.dict mini-mono.zip ./chain-grids \
+uv run rust-mfa align ./corpus english.dict mini-mono.zip ./gmm-grids
+uv run rust-mfa align ./corpus english.dict mini-mono.zip ./chain-grids \
   --chain-model /path/to/chain/final.raw
 ```
 
@@ -74,7 +81,12 @@ The corpus command runs the installed MFA `align` workflow with a process-local 
 
 ## Real-speech check
 
-A clean CPython 3.12 environment installed the packaged aligner with uv and public PyPI dependencies. Plain `mfa align` processed LibriSpeech recordings `1272-135031-0012` and `1272-135031-0014` with the pretrained English US ARPA GMM and a local dictionary. The debug log recorded two Rust-compiled graphs and 204 and 174 Rust-aligned frames. An independent run of upstream MFA using its Kalpy aligner produced two byte-identical TextGrids, covering eight words and 24 phones. Both runs used a single speaker and the same upstream model and feature pipeline.
+For 0.1.0a7, `rust-mfa align` generated byte-identical TextGrids across CPython
+3.11, 3.12 and 3.13 on Apple Silicon macOS 26 and Linux x86_64 for the
+[walkthrough recording](../egs/colab/audio/1272-135031-0012.flac). The official
+`mfa align` result on macOS with Python 3.11 matched all six files.
+
+Before the CLI split, a clean CPython 3.12 environment installed the packaged aligner with uv and public PyPI dependencies. Plain `mfa align` processed LibriSpeech recordings `1272-135031-0012` and `1272-135031-0014` with the pretrained English US ARPA GMM and a local dictionary. The debug log recorded two Rust-compiled graphs and 204 and 174 Rust-aligned frames. An independent run of upstream MFA using its Kalpy aligner produced two byte-identical TextGrids, covering eight words and 24 phones. Both runs used a single speaker and the same upstream model and feature pipeline.
 
 The following measurements document earlier model and workflow tests.
 
@@ -92,7 +104,7 @@ The held-out LibriSpeech `dev-clean-2` recording `1272-135031-0012` lasts 2.04 s
 
 The single-recording exporter includes the lexicon's `<eps>` intervals for leading and trailing silence. Stock corpus export uses blank intervals there. The measured boundaries cover this recording and model configuration.
 
-A separate direct `uvx --python 3.12 --from '...whl[mfa]' kaldi-rust-mfa-corpus-align` run started with a new home and empty caches. uv downloaded CPython and installed 61 packages. The command prepared the private runtime and aligned two recordings of the same speaker, `1272-135031-0012` and `1272-135031-0014`. Their durations were 2.04 and 1.74 s. The Rust corpus GMM matched all eight stock word intervals. The corpus chain worker decoded 202 and 172 frames. All eight chain word intervals matched the single-recording decoder when supplied with the same speaker CMVN statistics independently computed from the two source recordings.
+An earlier wheel verification with the original corpus command started with a new home and empty caches. uv downloaded CPython and installed 61 packages. The command prepared the private runtime and aligned two recordings of the same speaker, `1272-135031-0012` and `1272-135031-0014`. Their durations were 2.04 and 1.74 s. The Rust corpus GMM matched all eight stock word intervals. The corpus chain worker decoded 202 and 172 frames. All eight chain word intervals matched the single-recording decoder when supplied with the same speaker CMVN statistics independently computed from the two source recordings.
 
 Fixed-transcript mode uses the Rust training-graph compiler on both the single-recording and corpus paths. MFA's optional interjection and cutoff-word verification graphs require a different input graph. The stock `mfa align` comparison uses its original Kalpy graph compiler and decoder.
 
@@ -102,14 +114,14 @@ The installed release wheel also trained a new chain TDNN with `kaldi-rust-train
 
 ## Multilingual alignment
 
-Use `kaldi-rust-multilingual-align` from the MFA-enabled platform wheel. It aligns one full recording and exports timestamps for each word and phone. In a UTF-8 text file, put a tag wherever the language changes. For example, a file named `transcript.txt` can contain:
+Use `rust-mfa multilingual` after installing the `[mfa]` extra. It aligns one full recording and exports timestamps for each word and phone. In a UTF-8 text file, put a tag wherever the language changes. For example, a file named `transcript.txt` can contain:
 
 ```text
 [ko] 안녕 [en] hello [fr] bonjour
 ```
 
 ```sh
-uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
+uv run rust-mfa multilingual recording.wav transcript.txt result.TextGrid
 ```
 
 Each tag is a case-sensitive key. The CLI resolves short language tags (for example `ko`, `en`, `fr`, `de`, `ja`, `es`, and `zh`) or an exact installed MFA model ID, using MFA's configured acoustic and dictionary directories. For `zh`, the default pair is `mandarin_mfa` and `mandarin_china_mfa`. For `en`, both IDs are `english_us_arpa`. Install the pair once with `mfa model download acoustic MODEL_ID` and `mfa model download dictionary DICTIONARY_ID`. Alignment then runs offline. [Model installation example](../README.md#align-a-recording-with-language-tags)
@@ -120,7 +132,7 @@ Tags apply across newlines until the next tag. With a single explicit `--model`,
 
 Use `.TextGrid` for word, phone and language tiers in Praat (pauses are blank). Use `.json` for frame and second offsets, language-tagged words, their phones and separate silence intervals. Both outputs use one Viterbi alignment. By default, dictionary variants compete during alignment and no candidate forward scores are computed; Python callers can request the same unscored result with `codeswitch.align_words(audio, words, models, dictionaries, score_candidates=False)`. To opt in to fixed-interval word and phone pronunciation scoring on JSON or TextGrid output, pass `--score-candidates` or `--candidate-weighting uniform|prior` ([Opt-in pronunciation scoring](#opt-in-pronunciation-scoring)).
 
-For multiple recordings, run `kaldi-rust-multilingual-align --batch recordings.jsonl`. The manifest supplies one audio, transcript or inline text, and output path per row. The process shares the loaded acoustic models and dictionary entries across recordings. [Batch example](../README.md#batch-alignment)
+For multiple recordings, run `rust-mfa multilingual --batch recordings.jsonl`. The manifest supplies one audio, transcript or inline text, and output path per row. The process shares the loaded acoustic models and dictionary entries across recordings. [Batch example](../README.md#batch-alignment)
 
 ### Generate missing Korean pronunciations
 
@@ -132,7 +144,7 @@ for model in korean_mfa english_us_arpa; do
   uv run mfa model download dictionary "$model"
 done
 uv run mfa model download g2p korean_mfa
-uv run kaldi-rust-multilingual-align --batch recordings.jsonl
+uv run rust-mfa multilingual --batch recordings.jsonl
 ```
 
 A HiKE manifest row looks like this:
@@ -157,7 +169,7 @@ With both outer edges fixed, a sweep tested all 30 feasible splits at 10 ms inte
 
 ### Per-language G2P engines
 
-By default, `kaldi-rust-multilingual-align` resolves each non-manual token from the tag's MFA dictionary and falls back to MFA G2P (`mfa`) on dictionary misses. It also supports three optional external G2P engines (`espeak-ng`, `g2pk2`, and `epitran`) that can be set globally or per language tag. When an explicit external engine is configured for a tag, **every non-manual token** of that tag uses that engine, even if the word is in a dictionary.
+By default, `rust-mfa multilingual` resolves each non-manual token from the tag's MFA dictionary and falls back to MFA G2P (`mfa`) on dictionary misses. It also supports three optional external G2P engines (`espeak-ng`, `g2pk2`, and `epitran`) that can be set globally or per language tag. When an explicit external engine is configured for a tag, **every non-manual token** of that tag uses that engine, even if the word is in a dictionary.
 
 | Engine | Wheel extra | Supported languages / acoustic models | Notes |
 | --- | --- | --- | --- |
@@ -168,12 +180,11 @@ By default, `kaldi-rust-multilingual-align` resolves each non-manual token from 
 
 #### Setup in a fresh uv environment
 
-The MFA runtime targets Apple Silicon macOS 26+ and Linux x86_64 with glibc 2.28+ on CPython 3.11–3.13. In a new project directory, pin Python 3.12 and install a local candidate wheel with `[mfa]` plus whichever G2P extras you need (verified runtime versions: CPython 3.12.12, `espeakng-loader` 0.2.4, `g2pk2` 0.0.3, `epitran` 1.35.3):
+The MFA runtime targets Apple Silicon macOS 26+ and Linux x86_64 with glibc 2.28+ on CPython 3.11–3.13. In a new project directory, install kaldi-rust with `[mfa]` plus whichever G2P extras you need (verified runtime versions: CPython 3.12.12, `espeakng-loader` 0.2.4, `g2pk2` 0.0.3, `epitran` 1.35.3):
 
 ```sh
-uv init --python 3.12
-uv python pin 3.12
-uv add '<path-to-candidate-wheel>[mfa,g2p-espeak,g2p-korean,g2p-epitran]'
+uv init --python '>=3.11,<3.14'
+uv add 'kaldi-rust[mfa,g2p-espeak,g2p-korean,g2p-epitran]==0.1.0a7'
 ```
 
 You can also install only the extra you need alongside `mfa` (for example `[mfa,g2p-espeak]`, `[mfa,g2p-korean]`, or `[mfa,g2p-epitran]`). When using `g2pk2`, download NLTK's `cmudict` corpus once before running offline:
@@ -213,7 +224,7 @@ The same default engine, per-tag override, voice selection, precedence rules, an
 Monolingual French (transcript tagged `[fr] ...`) with eSpeak NG (only the `french_mfa` acoustic model is needed):
 
 ```sh
-uv run kaldi-rust-multilingual-align french.wav french.txt french.json \
+uv run rust-mfa multilingual french.wav french.txt french.json \
   --g2p-engine espeak-ng \
   --g2p-voice fr=fr-fr
 ```
@@ -222,12 +233,12 @@ Monolingual Spanish (transcript tagged `[es] ...`) with the `spanish_mfa` acoust
 
 ```sh
 # eSpeak NG (Latin American Spanish voice)
-uv run kaldi-rust-multilingual-align spanish.wav spanish.txt spanish.json \
+uv run rust-mfa multilingual spanish.wav spanish.txt spanish.json \
   --g2p-engine espeak-ng \
   --g2p-voice es=es-419
 
 # Epitran (maps es to spa-Latn; spa-Latn only)
-uv run kaldi-rust-multilingual-align spanish.wav spanish.txt spanish.json \
+uv run rust-mfa multilingual spanish.wav spanish.txt spanish.json \
   --g2p-engine epitran
 ```
 
@@ -235,18 +246,18 @@ Mixed Korean–English (transcript tagged `[en] ... [ko] ...`) with `korean_mfa`
 
 ```sh
 # Korean spans via g2pK2; inspect per-word pronunciation_source in JSON
-uv run kaldi-rust-multilingual-align mixed.wav mixed.txt mixed.json \
+uv run rust-mfa multilingual mixed.wav mixed.txt mixed.json \
   --g2p-engine ko=g2pk2
 
 # Korean spans via eSpeak NG; export backward-compatible Praat TextGrid
-uv run kaldi-rust-multilingual-align mixed.wav mixed.txt mixed.TextGrid \
+uv run rust-mfa multilingual mixed.wav mixed.txt mixed.TextGrid \
   --g2p-engine ko=espeak-ng
 ```
 
 To use several engines in one recording, mark each language switch in one transcript (for example, `[fr] bonjour [es] buenos días [ko] 안녕하세요`) and pass a comma-separated list to `--g2p-engine`. The corresponding acoustic models must be installed:
 
 ```sh
-uv run kaldi-rust-multilingual-align recording.wav transcript.txt output.json \
+uv run rust-mfa multilingual recording.wav transcript.txt output.json \
   --g2p-engine fr=espeak-ng,es=epitran,ko=g2pk2
 ```
 
@@ -277,7 +288,7 @@ The same eight-word Korean input produced six eSpeak word groups. The CLI reject
 
 ## Korean–English alignment with two pretrained GMMs
 
-`kaldi-rust-codeswitch-align` takes a full recording, a UTF-8 JSON transcript, and a model and MFA-format dictionary for each language. Install the MFA-enabled platform wheel as described above. Tag each word with the language whose acoustic model should score it. This example uses English ARPA phone symbols.
+`kaldi-rust-codeswitch-align` takes a full recording, a UTF-8 JSON transcript, and a model and MFA-format dictionary for each language. Install the `[mfa]` extra as described above. Tag each word with the language whose acoustic model should score it. This example uses English ARPA phone symbols.
 
 ```json
 [
@@ -310,18 +321,18 @@ The example transcript corresponds to HiKE test row 30, ID `26894647-2302-418f-9
 
 ## Optional IPA display
 
-`kaldi-rust-multilingual-align` supports an optional `--ipa` flag for tagged transcripts in builds that include this feature. It uses the same MFA runtime and optional G2P extras as the alignment command. [Per-language G2P engines](#per-language-g2p-engines)
+`rust-mfa multilingual` supports an optional `--ipa` flag for tagged transcripts in builds that include this feature. It uses the same MFA runtime and optional G2P extras as the alignment command. [Per-language G2P engines](#per-language-g2p-engines)
 
 IPA conversion is a one-to-one display step applied after forced alignment. Alignment still runs on each acoustic model's native phone inventory, so word and phone boundaries, frame spans, and native phone symbols are unchanged whether or not `--ipa` is passed. Omitting `--ipa` preserves the default outputs.
 
 ```sh
 # Tagged transcript with default MFA workflow (TextGrid)
 printf '%s\n' '[ko] 안녕 [en] hello [fr] bonjour' > transcript.txt
-uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid --ipa
+uv run rust-mfa multilingual recording.wav transcript.txt result.TextGrid --ipa
 
 # Four-language tagged transcript with comma-separated --g2p-engine (JSON)
 printf '%s\n' '[en] brother [fr] bonjour [es] hola [ko] 안녕' > mixed.txt
-uv run kaldi-rust-multilingual-align recording.wav mixed.txt result.json \
+uv run rust-mfa multilingual recording.wav mixed.txt result.json \
   --g2p-engine fr=espeak-ng,es=epitran,ko=g2pk2 \
   --ipa
 ```
@@ -359,7 +370,7 @@ In a separate 27.96-second WAV constructed by joining the three FLEURS recording
 For Italian, download the matched [VoxCommunis acoustic archive](https://huggingface.co/datasets/pacscilab/VoxCommunis/resolve/9d46ab87ab1a20770637e388823545ce61848511/acoustic_models/it_vxc_acoustic17.zip) and [Italian pronunciation dictionary](https://huggingface.co/datasets/pacscilab/VoxCommunis/resolve/9d46ab87ab1a20770637e388823545ce61848511/lexicons/italian.dict). Keep both files together and pass their paths explicitly. The older MFA catalog archive `italian_cv` v2.0.0 lacks the `phones.txt` symbol table required by this aligner.
 
 ```sh
-uv run kaldi-rust-multilingual-align italian.wav italian.txt italian.TextGrid \
+uv run rust-mfa multilingual italian.wav italian.txt italian.TextGrid \
   --model it=it_vxc_acoustic17.zip --dict it=italian.dict --ipa
 ```
 
@@ -370,7 +381,7 @@ uv run mfa model download acoustic japanese_mfa
 uv run mfa model download dictionary japanese_mfa
 uv run mfa model download acoustic mandarin_mfa
 uv run mfa model download dictionary mandarin_china_mfa
-uv run kaldi-rust-multilingual-align recording.wav words.txt output.json --ipa
+uv run rust-mfa multilingual recording.wav words.txt output.json --ipa
 ```
 
 The tagged text reader splits on whitespace. Supply the intended word boundaries in Chinese and Japanese, for example `[zh] 地球 上 [ja] 興味 を`. Word timestamps follow these supplied tokens. The tests below used the model dictionaries with every token present.
@@ -396,7 +407,7 @@ Each recording produced the same start and end frames with IPA enabled or disabl
 Use a tagged transcript, the VoxCommunis Italian archive and its matching dictionary. The other tags resolve to their installed models. For example, this command routes French, Spanish and Korean words through their configured G2P engines and uses the dictionaries for the remaining tags.
 
 ```sh
-uv run kaldi-rust-multilingual-align mixed.wav tagged.txt mixed.TextGrid \
+uv run rust-mfa multilingual mixed.wav tagged.txt mixed.TextGrid \
   --model it=it_vxc_acoustic17.zip --dict it=italian.dict \
   --g2p-engine fr=espeak-ng,es=epitran,ko=g2pk2 --ipa
 ```
@@ -484,7 +495,7 @@ Use `--score-candidates` with JSON or TextGrid output to compare pronunciations 
 ```
 
 ```sh
-uv run kaldi-rust-multilingual-align recording.wav words.json scores.json --score-candidates
+uv run rust-mfa multilingual recording.wav words.json scores.json --score-candidates
 ```
 
 Each scored word and phone records its `frame_count`, `candidate_weighting`, `comparison_status`, and ordered `candidates`. For a word, `aligned_candidate` identifies the chosen pronunciation. For a phone, the aligned phone comes first. Word candidates come from the dictionary, G2P, or explicit pronunciations. To compare a phone with another phone, supply that competitor in `phone_alternatives`. The same JSON format works for every row of a scored batch.
@@ -511,14 +522,14 @@ In Python, `codeswitch.align_words(..., score_candidates=True, candidate_weighti
 The multilingual CLI selects the format from the output extension. CSV and TSV enable candidate scoring automatically. For JSON or Praat, add `--score-candidates`. Add `--candidate-weighting prior` to use dictionary weights for word probabilities in any scored format.
 
 ```sh
-uv run kaldi-rust-multilingual-align recording.wav words.json scores.csv --utterance-id take-01
-uv run kaldi-rust-multilingual-align recording.wav words.json scores.TextGrid --score-candidates --utterance-id take-01
+uv run rust-mfa multilingual recording.wav words.json scores.csv --utterance-id take-01
+uv run rust-mfa multilingual recording.wav words.json scores.TextGrid --score-candidates --utterance-id take-01
 ```
 
 For an exact comparison across formats, align once to JSON and export the saved scores. This also preserves the original frame boundaries when an acoustic model uses random feature dither.
 
 ```sh
-uv run kaldi-rust-multilingual-align recording.wav words.json scores.json --score-candidates --utterance-id take-01
+uv run rust-mfa multilingual recording.wav words.json scores.json --score-candidates --utterance-id take-01
 ```
 
 ```python

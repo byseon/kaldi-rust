@@ -7,6 +7,7 @@ import hashlib
 import logging
 import struct
 import sys
+import shutil
 import tempfile
 
 
@@ -167,7 +168,7 @@ def main(argv=None):
         if installed != "3.4.4":
             sys.exit(f"This alignment backend requires montreal-forced-aligner==3.4.4, found {installed}")
         from montreal_forced_aligner import config
-        from montreal_forced_aligner.alignment import multiprocessing as workers
+        from montreal_forced_aligner.alignment import base, multiprocessing as workers
         from montreal_forced_aligner.command_line.mfa import mfa_cli
         from .mfa_graph import RustTrainingGraphCompiler
         backend = _rust_aligner_type(options.chain_model)
@@ -195,13 +196,19 @@ def main(argv=None):
         archive._rust_mfa_job = job
         return archive
 
+    # Only the Rust worker substitutes the two staging-table imports on slim Linux.
+    original_subprocess = base.subprocess
+    if not shutil.which("sqlite3"):
+        from . import mfa_sqlite
+        base.subprocess = mfa_sqlite
     workers.GmmAligner = backend
     workers.TrainingGraphCompiler = RustTrainingGraphCompiler
     if options.chain_model:
         workers.Job.construct_feature_archive = features_with_job
     try:
-        return mfa_cli.main(args=["align", "--use_threading", *args], prog_name="mfa")
+        return mfa_cli.main(args=["align", "--use_threading", *args], prog_name="rust-mfa")
     finally:
+        base.subprocess = original_subprocess
         workers.GmmAligner = original
         workers.TrainingGraphCompiler = original_graph_compiler
         if options.chain_model:

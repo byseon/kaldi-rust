@@ -23,15 +23,14 @@ jobs:
         run: |
           cd dist
           sha256sum --check SHA256SUMS
-          mkdir ../publish ../runtime
+          mkdir ../publish
           python - <<'PY'
           import shutil, tomllib, zipfile
           from email.parser import BytesParser
           from pathlib import Path
           version = tomllib.loads(Path('../Cargo.toml').read_text())['package']['version'].replace('-alpha.', 'a')
           expected = {f'kaldi_rust-{version}-cp310-abi3-{tag}.whl' for tag in ('macosx_11_0_arm64', 'manylinux_2_28_x86_64')}
-          expected.update(f'kaldi_rust_mfa-{version}-cp{abi}-cp{abi}-macosx_26_0_arm64.whl' for abi in (311, 312, 313))
-          expected.add(f'kaldi_rust_mfa-{version}-py3-none-manylinux_2_28_x86_64.whl')
+          expected.update(f'kaldi_rust-{version}-cp{abi}-cp{abi}-macosx_26_0_arm64.whl' for abi in (311, 312, 313))
           for row in Path('SHA256SUMS').read_text().splitlines():
               digest, name = row.split()
               path = Path(name)
@@ -43,38 +42,12 @@ jobs:
                   metadata = BytesParser().parsebytes(wheel.read(f'{project}-{version}.dist-info/METADATA'))
                   if metadata['Name'] != project.replace('_', '-') or metadata['Version'] != version:
                       raise ValueError(f'wrong project or version in {name}')
-              shutil.copy2(path, '../runtime' if project == 'kaldi_rust_mfa' else '../publish')
+              shutil.copy2(path, '../publish')
           if expected:
               raise ValueError(f'missing wheels: {expected}')
           PY
           python ../tools/check_release_wheels.py ../publish/*.whl
-          for wheel in ../publish/*.whl ../runtime/*.whl; do python ../tools/third_party_notices.py --wheel "$wheel"; done
-      - name: Publish runtime before the core
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
-        with:
-          packages-dir: runtime/
-          skip-existing: true
-      - name: Confirm all runtime hashes on PyPI before releasing the core
-        run: |
-          python - <<'PY'
-          import hashlib, json, time, tomllib
-          from pathlib import Path
-          from urllib.error import URLError
-          from urllib.request import urlopen
-          version = tomllib.loads(Path('Cargo.toml').read_text())['package']['version'].replace('-alpha.', 'a')
-          expected = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in Path('runtime').glob('*.whl')}
-          for delay in (0, 5, 15, 30, 60):
-              time.sleep(delay)
-              try:
-                  with urlopen(f'https://pypi.org/pypi/kaldi-rust-mfa/{version}/json', timeout=15) as response:
-                      files = json.load(response)['urls']
-              except URLError:
-                  continue
-              if {f['filename']: f['digests']['sha256'] for f in files if not f['yanked']} == expected:
-                  break
-          else:
-              raise SystemExit('PyPI runtime hashes do not match the release')
-          PY
+          for wheel in ../publish/*.whl; do python ../tools/third_party_notices.py --wheel "$wheel"; done
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           packages-dir: publish/
@@ -105,5 +78,6 @@ jobs:
           done
           python -c 'import sys; from importlib.metadata import version; from kaldi_rust import ChainTdnn; assert version("kaldi-rust") == sys.argv[1]' "$version"
           test "$(mfa version)" = 3.4.4
-          kaldi-rust-multilingual-align --help
+          rust-mfa align --help
+          rust-mfa multilingual --help
           python -m unittest discover -s tests -p test_chain_recipe.py

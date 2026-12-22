@@ -36,12 +36,12 @@ uv run mfa version
 음성과 전사, 발음 사전, 음향 모델을 준비한 뒤 같은 디렉터리에서 실행하세요.
 
 ```sh
-uv run mfa align corpus english.dict english_us_arpa.zip grids --num_jobs 1 --single_speaker
+uv run rust-mfa align corpus english.dict english_us_arpa.zip grids --num_jobs 1 --single_speaker
 ```
 
 Rust가 발음 그래프를 만들고 정렬하면 MFA가 단어와 음소의 시간 구간을 TextGrid에 기록합니다. [녹음·전사 준비부터 TextGrid 출력까지](#align-speech-with-montreal-forced-aligner)
 
-MFA 런타임은 MFA의 라이선스 고지를 포함하며 Kalpy는 별도로 설치됩니다. [배포 파일 안의 고지 위치와 원문](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md#notices-in-the-published-macos-mfa-wheel)
+공식 MFA는 `mfa align`, Rust 정렬은 `rust-mfa align`으로 실행합니다. [배포 파일 안의 고지 위치와 원문](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md#notices-in-the-published-macos-mfa-wheel)
 
 ### 녹음 한 개를 언어 태그로 정렬하기
 
@@ -59,7 +59,7 @@ uv run mfa model download g2p korean_mfa
 
 ```sh
 printf '%s\n' '[ko] 안녕 [en] hello [fr] bonjour' > transcript.txt
-uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
+uv run rust-mfa multilingual recording.wav transcript.txt result.TextGrid
 ```
 
 - **모델 선택**. `[ko]`는 `korean_mfa`, `[en]`은 `english_us_arpa`, `[fr]`은 `french_mfa`를 선택합니다. 태그는 대소문자를 구분하며 줄이 바뀌어도 다음 태그까지 유지됩니다. `[english_mfa]`처럼 설치된 모델 ID를 직접 써도 됩니다. 함께 쓰는 음향 모델은 이 디코더가 읽을 수 있는 GMM-HMM이어야 하고 프레임 간격이 맞아야 합니다. [모델 호환 조건](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#multilingual-alignment)
@@ -69,7 +69,7 @@ uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGri
 - **언어 전환 경계**. 태그 정렬기는 각 언어에 음향 가중치 `0.1`을 쓰고 영어 프레임당 보정값은 `0.0`으로 둡니다. 서로 다른 언어의 모음이 이어질 때는 Praat에서 경계를 확인하세요. HiKE의 ‘서사 and’는 ‘서사’의 발음 후보를 바꿔도 경계가 2.49초였습니다. [HiKE 발음·경계 비교](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#hike-pronunciation-and-boundary-comparison)
 - **단어별 발음 직접 지정**. 입력을 단어별 JSON 배열로 바꾸고 해당 단어에 모델의 음소 기호로 `pronunciations`를 지정합니다. 그 언어의 모든 단어에 발음을 넣었다면 해당 언어의 사전을 생략할 수 있습니다.
 
-예를 들어 아래 전사를 `words.json`으로 저장한 뒤 `uv run kaldi-rust-multilingual-align recording.wav words.json result.json`을 실행합니다. 이 예제의 녹음 내용은 “안녕 hello”입니다.
+예를 들어 아래 전사를 `words.json`으로 저장한 뒤 `uv run rust-mfa multilingual recording.wav words.json result.json`을 실행합니다. 이 예제의 녹음 내용은 “안녕 hello”입니다.
 
 ```json
 [
@@ -83,8 +83,8 @@ uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGri
 `--ipa`를 추가하면 Praat의 `phones_ipa` 티어에서 영어·프랑스어·스페인어·이탈리아어·중국어(보통화)·한국어·일본어 음소를 IPA로 볼 수 있습니다. 이탈리아어는 VoxCommunis 모델과 사전을 직접 지정합니다. 이탈리아어와 나머지 여섯 언어를 한 녹음에 함께 쓸 수 있습니다. 단어 사이에 긴 휴지가 있는 녹음에는 `--detect-quiet-pauses`를 추가할 수 있습니다. 예를 들어 영어 모음 `AH0`은 `ə`, `AH1`은 `ˈʌ`로 표시됩니다. JSON에서는 음소마다 원래 기호 `phone`과 표시용 `ipa`를 함께 읽을 수 있습니다. [지원하는 모델과 표기 규칙](docs/mfa.md#optional-ipa-display)
 
 ```sh
-uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid --ipa
-uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.json \
+uv run rust-mfa multilingual recording.wav transcript.txt result.TextGrid --ipa
+uv run rust-mfa multilingual recording.wav transcript.txt result.json \
   --g2p-engine fr=espeak-ng,es=epitran,ko=g2pk2 --ipa
 ```
 
@@ -98,7 +98,7 @@ uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.json \
 ```
 
 ```sh
-uv run kaldi-rust-multilingual-align --batch recordings.jsonl
+uv run rust-mfa multilingual --batch recordings.jsonl
 ```
 
 전체 전사에서 언어 태그와 필요한 단어를 먼저 모읍니다. 서로 다른 음향 모델은 각각 한 번만 열고, 각 사전도 배치에 필요한 단어를 찾기 위해 한 번만 읽습니다. 이후 녹음을 순서대로 처리하고 각 녹음에 등장하는 언어에 대해서만 음향 특징을 계산합니다. `--model`과 `--dict`는 배치 전체에 적용됩니다. 목록이나 모델 설정 오류는 정렬을 시작하기 전에 보고될 수 있습니다. 개별 녹음 정렬 중 오류가 나면 그 지점에서 멈추며 이미 저장한 결과는 남습니다.
@@ -144,7 +144,7 @@ Prebuilt core wheels support standard CPython 3.10+ on Apple Silicon (macOS 11+)
 | Kaldi tools and CPU training | Apple Silicon or Linux x86_64 | `uv pip install kaldi-rust` |
 | Basic chain TDNN on Metal (wgpu) | Apple Silicon | `uv pip install kaldi-rust` |
 | Basic chain TDNN on CUDA (PyTorch) | Linux x86_64 with an NVIDIA driver | `uv pip install --torch-backend=auto 'kaldi-rust[torch]'` |
-| Corpus alignment with bundled MFA 3.4.4 | CPython 3.11–3.13 on Apple Silicon macOS 26+ or Linux x86_64 (glibc 2.28+) | `uv pip install 'kaldi-rust[mfa]'` |
+| Corpus alignment with official MFA 3.4.4 | CPython 3.11–3.13 on Apple Silicon macOS 26+ or Linux x86_64 (glibc 2.28+) | `uv pip install 'kaldi-rust[mfa]'` |
 
 ## Contents
 
@@ -170,7 +170,7 @@ uv add 'kaldi-rust[mfa]==0.1.0a7'
 uv run mfa version
 ```
 
-`uv run mfa version` prints `3.4.4`. The extra installs the matching kaldi-rust-mfa runtime and its dependencies. `uv run mfa align` uses the Rust aligner. [Runtime details](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#runtime)
+`uv run mfa version` prints `3.4.4`. The extra installs official MFA, Kalpy and their dependencies. Use `mfa align` for upstream alignment. `uv run rust-mfa align` uses the Rust aligner. [Runtime details](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#runtime)
 
 `uv add` records the dependency in `pyproject.toml`, writes `uv.lock`, and installs it in the project environment. When you share this project, include both files and `.python-version`. On another supported computer, run `uv sync` in the project directory to install the locked versions. [uv project guide](https://docs.astral.sh/uv/guides/projects/)
 
@@ -211,7 +211,7 @@ For a different transcript, supply pronunciations for its words using the acoust
 Pass the corpus directory, pronunciation dictionary, acoustic model ZIP, and output directory in that order. The Rust corpus command uses GMM scoring by default.
 
 ```sh
-uv run mfa align corpus english.dict english_us_arpa.zip grids --num_jobs 1 --single_speaker
+uv run rust-mfa align corpus english.dict english_us_arpa.zip grids --num_jobs 1 --single_speaker
 ```
 
 Open the exported `.TextGrid` alongside the recording in Praat to inspect the `words` and `phones` tiers, or print the word intervals in seconds with the installed Python environment.
@@ -259,7 +259,7 @@ Write the words in the order they are spoken. Each tag applies until the next on
 
 ```sh
 printf '%s\n' '[ko] 안녕 [en] hello [fr] bonjour' > transcript.txt
-uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid
+uv run rust-mfa multilingual recording.wav transcript.txt result.TextGrid
 ```
 
 Tags are case-sensitive. `[ko]`, `[en]` and `[fr]` select the three installed models above. A tag can also be an exact model ID such as `[english_mfa]`. Separate the words as they appear in the dictionary, including for scripts without spaces. If you supply a single `--model`, plain untagged text also works.
@@ -286,8 +286,8 @@ For Praat, open the recording and `result.TextGrid`, select both objects and cho
 Pass `--ipa` to view English, French, Spanish, Italian, Mandarin Chinese, Korean and Japanese phone intervals in Praat. Italian uses an explicit VoxCommunis model and dictionary. The Italian model can share a recording with the other six languages. For recordings with long quiet gaps, add `--detect-quiet-pauses`. The `phones_ipa` tier uses the same boundaries as `phones`. For example, English `AH0` is displayed as `ə` and `AH1` as `ˈʌ`. JSON includes both `phone` and `ipa` for each interval. [Supported inventories and display conventions](docs/mfa.md#optional-ipa-display)
 
 ```sh
-uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.TextGrid --ipa
-uv run kaldi-rust-multilingual-align recording.wav transcript.txt result.json \
+uv run rust-mfa multilingual recording.wav transcript.txt result.TextGrid --ipa
+uv run rust-mfa multilingual recording.wav transcript.txt result.json \
   --g2p-engine fr=espeak-ng,es=epitran,ko=g2pk2 --ipa
 ```
 
@@ -303,7 +303,7 @@ Save the following as `recordings.jsonl`, with one JSON object per recording and
 ```
 
 ```sh
-uv run kaldi-rust-multilingual-align --batch recordings.jsonl
+uv run rust-mfa multilingual --batch recordings.jsonl
 ```
 
 The command reads the transcripts first, loads each distinct acoustic model once, and scans each needed dictionary once for the batch vocabulary. It processes recordings sequentially and computes features only for the language tags in each recording. Models stay in memory until the batch finishes. Each completed output is written separately. If alignment fails on a recording, processing stops and the files already written remain available. Manifest and resource errors can be reported before any recording is processed. The same `--model` and `--dict` overrides apply to the whole batch.
@@ -481,4 +481,4 @@ The second project goal is to use the port to train and evaluate ASR on utteranc
 
 Original kaldi-rust code is licensed under Apache 2.0. Kaldi, OpenFst and other third-party contributions retain their applicable licenses and notices. The wheel includes the project license and third-party notices. [Apache 2.0 license](https://github.com/byseon/kaldi-rust/blob/main/LICENSE) · [Distribution and attributions](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md)
 
-The runtime includes the MFA license. Kalpy is installed separately. [Notice locations in the published wheel](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md#notices-in-the-published-macos-mfa-wheel)
+MFA and Kalpy are installed from PyPI. The macOS alignment wheels include Pynini and OpenFst. [Notice locations in the published wheel](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md#notices-in-the-published-macos-mfa-wheel)

@@ -76,7 +76,8 @@ def run(corpus, model, limit, cli, work):
                          output=str(work / f"{key}.json")))
     manifest = work / "batch.jsonl"
     manifest.write_text("".join(json.dumps(job) + "\n" for job in jobs))
-    subprocess.run([cli, "--model", f"en={model}", "--batch", str(manifest), "--score-candidates"],
+    command = [cli] if cli else ["rust-mfa", "multilingual"]
+    subprocess.run([*command, "--model", f"en={model}", "--batch", str(manifest), "--score-candidates"],
                    check=True)
     rows = []
     for key, _, words, error, control in probes:
@@ -129,7 +130,7 @@ def main():
     parser.add_argument("model", type=Path, help="English US ARPA MFA model archive")
     parser.add_argument("output", type=Path, help="JSON report")
     parser.add_argument("--speakers", type=int, default=20)
-    parser.add_argument("--cli", default="kaldi-rust-multilingual-align")
+    parser.add_argument("--cli", help="override rust-mfa multilingual with a standalone executable")
     args = parser.parse_args()
     if args.speakers < 1:
         parser.error("--speakers must be positive")

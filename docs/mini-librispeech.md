@@ -115,7 +115,7 @@ Use the source tree at `e02e35f0254bb033fab73d1df99fc34123e31d56`. The runner ch
 ```sh
 uv build --wheel --out-dir target/recipe-wheels
 uv venv
-uv pip install target/recipe-wheels/kaldi_rust-0.1.0a5-*.whl
+uv pip install --no-index --find-links target/recipe-wheels kaldi-rust
 .venv/bin/python tools/run_mini_librispeech.py --backend rust \
   --kaldi-root "$UPSTREAM" --bin-dir .venv/bin --data "$CORPUS" \
   --work-dir target/mini-rust --stop-stage 8 --max-jobs 2

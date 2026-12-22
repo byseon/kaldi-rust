@@ -6,7 +6,7 @@ This recipe scores every aligned target phone. For a phone consuming `n` frames,
 flowchart LR
     D["blind_data.py: prepare dev & test splits"] --> PM["prompts.jsonl (audio + prompt only)"]
     D --> GL["Dev & test gold labels (held out)"]
-    PM --> SC["blind_score.py via kaldi-rust-mfa-runtime"]
+    PM --> SC["blind_score.py via uv run python"]
     FX["Fixed acoustic model + first-pronunciation dictionary"] --> SC
     SC --> SS["scores.jsonl (all aligned phones + failures)"]
     SS --> EV["blind_eval.py (separate per language)"]
@@ -42,7 +42,7 @@ for lang in en ko; do
   if [ "$lang" = ko ]; then model="$KO_MODEL"; dictionary="$KO_DICT"; set -- --g2p-engine ko=g2pk2; fi
   data="$work/$lang"
   for split in dev test; do
-    uv run kaldi-rust-mfa-runtime -- python "$recipe/blind_score.py" \
+    uv run python "$recipe/blind_score.py" \
       "$data/$split.prompts.jsonl" "$data/$split.scores.jsonl" \
       --model "$lang=$model" --dict "$lang=$dictionary" "$@"
   done

@@ -26,20 +26,12 @@ Save one JSON object per line in `recordings.jsonl`. This example deliberately c
 {"utterance_id":"demo","audio":"demo.wav","reference":{"source":"reading-prompt","text":"[ko] 다음 단어는 [en] ship"},"hypothesis":{"source":"example-asr","text":"[ko] 다음 단어는 [en] sheep"}}
 ```
 
-Install the MFA-enabled wheel built from this revision. The local wheel verification used CPython 3.12 on Apple Silicon macOS. Supply the absolute path to that wheel and the MFA model and dictionary files.
+Install the [MFA extra](mfa.md#runtime) with Korean G2P on Apple Silicon macOS 26+ or Linux x86_64 (glibc 2.28+). Set `EN_MODEL`, `EN_DICT`, `KO_MODEL` and `KO_DICT` to absolute paths for the acoustic models and dictionaries.
 
 ```sh
-uv init --bare --python 3.12 align-demo
+uv init --bare --python '>=3.11,<3.14' align-demo
 cd align-demo
-uv python pin 3.12
-# Resolve the platform-specific local wheel for this project.
-cat >> pyproject.toml <<'TOML'
-
-[tool.uv]
-environments = ["sys_platform == 'darwin' and platform_machine == 'arm64' and python_version == '3.12'"]
-TOML
-uv add --no-sync "kaldi-rust[mfa,g2p-korean] @ file://${MFA_WHEEL}"
-uv sync
+uv add 'kaldi-rust[mfa,g2p-korean]==0.1.0a7'
 uv run kaldi-rust-align-transcripts ../recordings.jsonl results \
   --model "en=$EN_MODEL" --dict "en=$EN_DICT" \
   --model "ko=$KO_MODEL" --dict "ko=$KO_DICT"
