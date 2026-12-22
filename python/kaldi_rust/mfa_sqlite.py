@@ -18,3 +18,20 @@ def import_intervals(db, words, phones):
                 conn.execute(f"CREATE TABLE {table} ({columns})")
                 params = ",".join("?" for _ in header)
                 conn.executemany(f"INSERT INTO {table} VALUES ({params})", rows)
+
+
+def check_call(args):
+    """Handle only MFA 3.4.4's two sqlite3 .import commands."""
+    from pathlib import Path
+    import re
+
+    if len(args) == 5 and args[0] == "sqlite3" and args[2:4] == ["--cmd", ".mode csv"]:
+        match = re.fullmatch(r'\.import "(.+)" (word|phone)_interval_temp', args[4])
+        if match:
+            path = Path(match[1])
+            if match[2] == "word":
+                import_intervals(args[1], path, None)
+            else:
+                import_intervals(args[1], None, path)
+            return 0
+    raise RuntimeError("Unexpected MFA SQLite import command")

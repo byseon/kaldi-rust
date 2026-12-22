@@ -39,11 +39,11 @@ for v in "$@"; do
     uv pip install --python "env-$v/bin/python" wheel setuptools setuptools_scm Cython delocate
     (
         source "env-$v/bin/activate"
+        version=$(PYTHONPATH="$repo/tools" python -c 'from build_mfa_wheel import ROOT, tomllib; print(tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"].replace("-alpha.", "a"))')
         PYTHONPATH="$repo/tools" python - <<'PY'
 from pathlib import Path
-from build_mfa_wheel import download, MFA_SHA256
+from build_mfa_wheel import download
 download(Path.cwd(), "pynini", "2.1.7", "fc06cc02adcbd4b14eb94ae9f2a0949d110612d2d4ee3a7ac5dc97b45fff8e33")
-download(Path.cwd(), "montreal-forced-aligner", "3.4.4", MFA_SHA256)
 PY
         mkdir "src-$v"
         tar xf pynini-2.1.7.tar.gz -C "src-$v" --strip-components=1
@@ -54,7 +54,7 @@ PY
             export LDFLAGS="-mmacosx-version-min=14.0 -L$prefix/lib"
             python setup.py bdist_wheel --plat-name macosx_14_0_arm64
         )
-        python "$repo/tools/build_mfa_wheel.py" --mfa montreal*.whl --pynini "src-$v"/dist/*.whl \
+        python "$repo/tools/build_mfa_wheel.py" --core "$out"/kaldi_rust-"$version"-cp310-abi3-macosx_11_0_arm64.whl --pynini "src-$v"/dist/*.whl \
             --notice openfst-1.8.4/COPYING --output "raw-$v"
         delocate-wheel --require-archs arm64 --sanitize-rpaths --require-target-macos-version 26.0 \
             -w "$out" "raw-$v"/*.whl

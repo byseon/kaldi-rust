@@ -23,13 +23,18 @@ Issues = "https://github.com/byseon/kaldi-rust/issues"
 
 [project.optional-dependencies]
 torch = ["numpy", "torch>=2"]
-mfa = ["kaldi-rust-mfa==0.1.0a7"]
+mfa = [
+    "montreal-forced-aligner==3.4.4",
+    "kalpy-kaldi==0.10.7",
+    "pgvector",
+    "pynini==2.1.7; sys_platform == 'linux'",
+]
 g2p-espeak = ["phonemizer>=3.6.0", "espeakng-loader>=0.2.4"]
 g2p-korean = ["g2pk2", "python-mecab-ko; sys_platform != 'win32'"]
 g2p-epitran = ["epitran"]
 
 [project.scripts]
-mfa = "kaldi_rust.mfa_command:main"
+rust-mfa = "kaldi_rust.mfa_command:main"
 compute-and-process-kaldi-pitch-feats = "kaldi_rust.pitch_cli:compute_and_process_kaldi_pitch_feats"
 compute-kaldi-pitch-feats = "kaldi_rust.pitch_cli:compute_kaldi_pitch_feats"
 process-kaldi-pitch-feats = "kaldi_rust.pitch_cli:process_kaldi_pitch_feats"

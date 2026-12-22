@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Build core and runtime
+      - name: Build kaldi-rust wheels
         shell: bash
         run: |
           python3 -m venv "$RUNNER_TEMP/tools"
@@ -38,7 +38,6 @@ jobs:
             tools/build_mfa_macos.sh "$RUNNER_TEMP/native" wheels "${{ matrix.python }}"
           else
             uvx --with ziglang==0.13.0 maturin build --release --zig --target x86_64-unknown-linux-gnu --compatibility manylinux_2_28 --out wheels
-            uv run --no-project --python "${{ matrix.python }}" --with wheel --with packaging python tools/build_mfa_wheel.py --output wheels
           fi
       - name: Install wheels and align Mini LibriSpeech
         shell: bash
@@ -48,6 +47,9 @@ jobs:
           uv pip install --only-binary :all: --find-links wheels 'kaldi-rust[mfa]==0.1.0a7'
           uv pip check
           test "$(mfa version)" = 3.4.4
+          rust-mfa --version
+          rust-mfa multilingual --help
+          rust-mfa align-one --help
           python -m unittest discover -s tests -p test_mfa_runtime.py
           mkdir corpus
           clip=1272-135031-0012
@@ -56,7 +58,7 @@ jobs:
           echo 'where is my brother now' > "corpus/$clip.lab"
           curl -fLsS --retry 3 https://github.com/MontrealCorpusTools/mfa-models/releases/download/acoustic-english_us_arpa-v3.0.0/english_us_arpa.zip -o english.zip
           printf '%b\n' 'brother\tB R AH1 DH ER0' 'is\tIH0 Z' 'is\tIH1 Z' 'my\tM AY1' 'now\tN AW1' 'where\tHH W EH1 R' 'where\tW EH1 R' > english.dict
-          mfa align corpus english.dict english.zip grids --num_jobs 1 --single_speaker
+          rust-mfa align corpus english.dict english.zip grids --num_jobs 1 --single_speaker
           python - <<'PY'
           from pathlib import Path
           from praatio import textgrid

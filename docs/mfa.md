@@ -4,46 +4,49 @@ The wheel aligns one recording or an MFA corpus with a diagonal GMM or a matchin
 
 ## Runtime
 
-The 0.1.0a7 core owns the `mfa` command. Its `[mfa]` extra requires a matching
-`kaldi-rust-mfa` runtime with private MFA 3.4.4 and a dependency on Kalpy 0.10.7.
-Apple Silicon macOS 26+ uses a bundled Pynini 2.1.7 and OpenFst 1.8.4.
-The Kalpy 0.10.7 wheel requires a libc++ symbol missing on macOS 15.8.3. The macOS runtime therefore requires macOS 26 even though Pynini can build on earlier versions.
-Linux x86_64 (glibc 2.28+) uses Pynini from PyPI and imports the alignment CSVs
-with Python's sqlite3 module. Both target CPython 3.11, 3.12 and 3.13.
+Install the `[mfa]` extra with CPython 3.11–3.13 on Apple Silicon macOS 26+
+or Linux x86_64 with glibc 2.28+. The extra installs official MFA 3.4.4,
+Kalpy 0.10.7 and pgvector. Linux obtains Pynini 2.1.7 from PyPI. Compatible
+macOS wheels include Pynini and OpenFst even without the extra. Kalpy requires
+a libc++ symbol missing from macOS 15.8.3.
 
-Use a fresh environment so only one package owns the command. Pin the local build
-to prevent fallback to an older release if a compatible runtime is unavailable.
+Use a fresh environment when upgrading from 0.1.0a6, which also owned `mfa`.
 
 ```sh
 uv venv --python 3.11 .venv
 source .venv/bin/activate
 uv pip install --only-binary :all: --find-links ./dist 'kaldi-rust[mfa]==0.1.0a7'
 mfa version
-mfa align ./corpus english.dict english_us_arpa.zip ./grids
+rust-mfa --version
+rust-mfa align ./corpus english.dict english_us_arpa.zip ./grids
 ```
 
-Expect `3.4.4`. The upstream MFA package is private and does not appear separately
-in `uv pip list`. Models and dictionaries are separate downloads. The align command
-uses the Rust worker. Other commands delegate to upstream MFA.
+The official `mfa align` uses upstream alignment. On minimal Linux systems it
+requires the system `sqlite3` command. The Rust corpus worker can import
+intervals with Python's sqlite3 module when that command is absent.
+Use `mfa model download` for models and dictionaries.
+
+| Rust command | Equivalent long command |
+| --- | --- |
+| `rust-mfa align` | `kaldi-rust-mfa-corpus-align` |
+| `rust-mfa align-one` | `kaldi-rust-mfa-align` |
+| `rust-mfa multilingual` | `kaldi-rust-multilingual-align` |
 
 ### Build the MFA wheel
 
-From the repository root with Rust and uv, build the core and the runtime.
+From the repository root with Rust and uv, build the ABI3 core first.
 On an Apple Silicon Mac with Xcode command-line tools, use a new build directory.
-Omit the final Python version to build all three runtimes.
+Omit the final Python version to build all three macOS wheels.
 
 ```sh
 uv build --wheel --python 3.11 --out-dir dist
 ./tools/build_mfa_macos.sh target/mfa-native-build dist 3.11
 ```
 
-On Linux x86_64, build the portable core with Zig and assemble the runtime
-using the pinned MFA wheel. The runtime builder writes its download in the
-current directory.
+On Linux x86_64 the ABI3 wheel is sufficient.
 
 ```sh
 uvx --with ziglang==0.13.0 maturin build --release --zig --target x86_64-unknown-linux-gnu --compatibility manylinux_2_28 --out dist
-uv run --no-project --python 3.11 --with wheel --with packaging python tools/build_mfa_wheel.py --output dist
 ```
 
 ## Public PyPI installation check
