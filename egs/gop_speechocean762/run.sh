@@ -75,7 +75,7 @@ run_shard() (
   "$native" "${inputs[@]}" ark:native.gop ark:native.features
   "$rust" "${inputs[@]}" ark:rust.gop ark:rust.features
   if [[ "$gop_only" != "1" ]]; then
-    kaldi-rust-mfa-runtime -- "$(command -v python)" "$recipe/compare.py" score \
+    python "$recipe/compare.py" score \
       "$corpus" "$mfa_model" "$dir" > parity.json
   fi
 )

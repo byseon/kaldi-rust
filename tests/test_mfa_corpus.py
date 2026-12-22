@@ -62,8 +62,8 @@ class MfaCorpusTest(unittest.TestCase):
             bin_dir = Path(sys.executable).parent
             for engine, cmd in (
                 ('stock', [bin_dir / 'mfa', 'align']),
-                ('gmm', [bin_dir / 'kaldi-rust-mfa-corpus-align']),
-                ('chain', [bin_dir / 'kaldi-rust-mfa-corpus-align', '--chain-model', network]),
+                ('gmm', [bin_dir / 'rust-mfa', 'align']),
+                ('chain', [bin_dir / 'rust-mfa', 'align', '--chain-model', network]),
             ):
                 proc = subprocess.run(
                     [*cmd, corpus, dictionary, model, root/engine, '-t', cache, '--no_clean',

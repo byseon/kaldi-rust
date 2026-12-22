@@ -20,10 +20,10 @@ For linear probabilities add `--log-applied=false`. The first output contains th
 
 ## Compare with human ratings
 
-Use [SpeechOcean762](https://www.openslr.org/101/), both archives from the [Kaldi M13 release](https://kaldi-asr.org/models/m13), and the MFA `english_us_arpa` acoustic model. For the reference arm build the CPU Kaldi binaries at revision `e02e35f0254bb033fab73d1df99fc34123e31d56`. The runner calls them by their full paths. The Rust executable comes from the uv environment. Install the MFA-enabled wheel from this revision along with SciPy in that environment.
+Use [SpeechOcean762](https://www.openslr.org/101/), both archives from the [Kaldi M13 release](https://kaldi-asr.org/models/m13), and the MFA `english_us_arpa` acoustic model. For the reference arm build the CPU Kaldi binaries at revision `e02e35f0254bb033fab73d1df99fc34123e31d56`. The runner calls them by their full paths. The Rust executable comes from the uv environment. In a [supported environment](../../docs/mfa.md#runtime), install `uv pip install 'kaldi-rust[mfa]==0.1.0a7' scipy` and run the script from the checkout with the environment active.
 
 ```sh
-JOBS=8 uv run bash egs/gop_speechocean762/run.sh \
+JOBS=8 bash egs/gop_speechocean762/run.sh \
   /data/speechocean762 /models/exp/chain_cleaned/tdnn_1d_sp \
   /models/exp/nnet3_cleaned/extractor /models/english_us_arpa.zip \
   /src/kaldi /data/speechocean-gop-results
