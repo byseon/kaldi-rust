@@ -21,7 +21,7 @@ The yellow box marks *brother* (1.12–1.42 s). Listen to the full recording, th
 
 ### MFA 설치
 
-Apple Silicon Mac(macOS 14 이상)과 Linux x86_64(glibc 2.28 이상)에서 CPython 3.11~3.13을 지원합니다. 저장소 밖에 새 프로젝트를 만드세요.
+Apple Silicon Mac(macOS 26 이상)과 Linux x86_64(glibc 2.28 이상)에서 CPython 3.11~3.13을 지원합니다. 저장소 밖에 새 프로젝트를 만드세요.
 
 ```sh
 mkdir mfa-demo
@@ -144,7 +144,7 @@ Prebuilt core wheels support standard CPython 3.10+ on Apple Silicon (macOS 11+)
 | Kaldi tools and CPU training | Apple Silicon or Linux x86_64 | `uv pip install kaldi-rust` |
 | Basic chain TDNN on Metal (wgpu) | Apple Silicon | `uv pip install kaldi-rust` |
 | Basic chain TDNN on CUDA (PyTorch) | Linux x86_64 with an NVIDIA driver | `uv pip install --torch-backend=auto 'kaldi-rust[torch]'` |
-| Corpus alignment with bundled MFA 3.4.4 | CPython 3.11–3.13 on Apple Silicon macOS 14+ or Linux x86_64 (glibc 2.28+) | `uv pip install 'kaldi-rust[mfa]'` |
+| Corpus alignment with bundled MFA 3.4.4 | CPython 3.11–3.13 on Apple Silicon macOS 26+ or Linux x86_64 (glibc 2.28+) | `uv pip install 'kaldi-rust[mfa]'` |
 
 ## Contents
 
@@ -160,7 +160,7 @@ MFA reads the corpus and exports the TextGrid. kaldi-rust compiles the transcrip
 
 ### 1. Install the wheel and MFA
 
-The MFA extra targets **CPython 3.11–3.13 on Apple Silicon macOS 14+ or Linux x86_64 with glibc 2.28+**. Create a new project outside the kaldi-rust checkout. uv can fetch the requested Python version. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+The MFA extra targets **CPython 3.11–3.13 on Apple Silicon macOS 26+ or Linux x86_64 with glibc 2.28+**. Create a new project outside the kaldi-rust checkout. uv can fetch the requested Python version. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```sh
 mkdir mfa-demo

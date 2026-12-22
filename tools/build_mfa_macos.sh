@@ -56,7 +56,7 @@ PY
         )
         python "$repo/tools/build_mfa_wheel.py" --mfa montreal*.whl --pynini "src-$v"/dist/*.whl \
             --notice openfst-1.8.4/COPYING --output "raw-$v"
-        delocate-wheel --require-archs arm64 --sanitize-rpaths --require-target-macos-version 14.0 \
+        delocate-wheel --require-archs arm64 --sanitize-rpaths --require-target-macos-version 26.0 \
             -w "$out" "raw-$v"/*.whl
     )
 done

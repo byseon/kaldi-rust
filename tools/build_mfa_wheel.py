@@ -18,7 +18,9 @@ def runtime_tag(pynini):
     match = re.fullmatch(r"pynini-2\.1\.7-((cp31[123])-\2-macosx_14_0_arm64)\.whl", pynini.name)
     if not match:
         raise ValueError(f"unsupported Pynini wheel: {pynini}")
-    return match[1]
+    # Pynini itself targets 14. Kalpy 0.10.7 imports libc++ __hash_memory,
+    # absent on macOS 15.8.3. Restrict the complete runtime to tested hosts.
+    return f"{match[2]}-{match[2]}-macosx_26_0_arm64"
 
 
 def download(directory, name, version, digest):
@@ -105,7 +107,7 @@ def build(output, mfa, pynini=None, notice=None):
             "# MFA runtime for kaldi-rust\n\n"
             "Install `kaldi-rust[mfa]` to get the CLI and this matching runtime. "
             "It provides Montreal Forced Aligner 3.4.4 for CPython 3.11–3.13 on "
-            "Apple Silicon macOS 14+ and Linux x86_64 with glibc 2.28+.\n"
+            "Apple Silicon macOS 26+ and Linux x86_64 with glibc 2.28+.\n"
         )
         dest.writestr(f"{dist}/METADATA", "\n".join(headers) + "\n\n" + description)
         dest.writestr(f"{dist}/WHEEL", f"Wheel-Version: 1.0\nGenerator: kaldi-rust\nRoot-Is-Purelib: false\nTag: {tag}\n")

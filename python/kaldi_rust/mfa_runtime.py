@@ -22,7 +22,7 @@ def activate():
     missing = [name for name in ("montreal_forced_aligner", "_kalpy", "kalpy", "pynini", "_pywrapfst", "pgvector", "rich_click", "sqlalchemy")
                if find_spec(name) is None]
     if missing:
-        raise ImportError("install kaldi-rust[mfa] with CPython 3.11–3.13 on Apple Silicon macOS 14+ or Linux x86_64 (glibc 2.28+). Missing " + ", ".join(missing))
+        raise ImportError("install kaldi-rust[mfa] with CPython 3.11–3.13 on Apple Silicon macOS 26+ or Linux x86_64 (glibc 2.28+). Missing " + ", ".join(missing))
     return vendor
 
 

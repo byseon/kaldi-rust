@@ -30,7 +30,7 @@ jobs:
           from pathlib import Path
           version = tomllib.loads(Path('../Cargo.toml').read_text())['package']['version'].replace('-alpha.', 'a')
           expected = {f'kaldi_rust-{version}-cp310-abi3-{tag}.whl' for tag in ('macosx_11_0_arm64', 'manylinux_2_28_x86_64')}
-          expected.update(f'kaldi_rust_mfa-{version}-cp{abi}-cp{abi}-macosx_14_0_arm64.whl' for abi in (311, 312, 313))
+          expected.update(f'kaldi_rust_mfa-{version}-cp{abi}-cp{abi}-macosx_26_0_arm64.whl' for abi in (311, 312, 313))
           expected.add(f'kaldi_rust_mfa-{version}-py3-none-manylinux_2_28_x86_64.whl')
           for row in Path('SHA256SUMS').read_text().splitlines():
               digest, name = row.split()

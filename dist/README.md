@@ -2,7 +2,7 @@
 
 For 0.1.0a7 install `uv pip install --find-links ./dist 'kaldi-rust[mfa]==0.1.0a7'` from the repository root.
 The two core wheels use CPython 3.10+ ABI3. The extra selects a CPython 3.11–3.13 runtime for
-Apple Silicon macOS 14+ or Linux x86_64 with glibc 2.28+. [Runtime details](../docs/mfa.md)
+Apple Silicon macOS 26+ or Linux x86_64 with glibc 2.28+. [Runtime details](../docs/mfa.md)
 
 `kaldi-rust` 0.1.0a6 has two Apple Silicon wheels. The core wheel uses the CPython 3.10+ stable ABI and supports macOS 11 or later. The CPython 3.12 wheel for macOS 26 or later also includes the MFA 3.4.4 runtime and its native bindings. Both contain the same Rust extension. uv selects the compatible file and the `[mfa]` extra pulls in MFA’s Python dependencies. [Install the core tools](../README.md#install-the-standalone-kaldi-tools) · [Install MFA](../docs/mfa.md)
 

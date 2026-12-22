@@ -21,7 +21,7 @@ class PackagingTests(unittest.TestCase):
     def test_mac_abi_matches_pynini(self):
         for abi in ("cp311", "cp312", "cp313"):
             wheel = Path(f"pynini-2.1.7-{abi}-{abi}-macosx_14_0_arm64.whl")
-            self.assertEqual(runtime_tag(wheel), f"{abi}-{abi}-macosx_14_0_arm64")
+            self.assertEqual(runtime_tag(wheel), f"{abi}-{abi}-macosx_26_0_arm64")
 
     def test_no_retagging_other_abis_or_architectures(self):
         for tag in ("cp314-cp314-macosx_14_0_arm64", "cp311-cp312-macosx_14_0_arm64",

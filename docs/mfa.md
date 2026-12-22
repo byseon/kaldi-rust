@@ -6,7 +6,8 @@ The wheel aligns one recording or an MFA corpus with a diagonal GMM or a matchin
 
 The 0.1.0a7 core owns the `mfa` command. Its `[mfa]` extra requires a matching
 `kaldi-rust-mfa` runtime with private MFA 3.4.4 and a dependency on Kalpy 0.10.7.
-Apple Silicon macOS 14+ uses a bundled Pynini 2.1.7 and OpenFst 1.8.4.
+Apple Silicon macOS 26+ uses a bundled Pynini 2.1.7 and OpenFst 1.8.4.
+The Kalpy 0.10.7 wheel requires a libc++ symbol missing on macOS 15.8.3. The macOS runtime therefore requires macOS 26 even though Pynini can build on earlier versions.
 Linux x86_64 (glibc 2.28+) uses Pynini from PyPI and imports the alignment CSVs
 with Python's sqlite3 module. Both target CPython 3.11, 3.12 and 3.13.
 
@@ -167,7 +168,7 @@ By default, `kaldi-rust-multilingual-align` resolves each non-manual token from 
 
 #### Setup in a fresh uv environment
 
-The MFA runtime targets Apple Silicon macOS 14+ and Linux x86_64 with glibc 2.28+ on CPython 3.11–3.13. In a new project directory, pin Python 3.12 and install a local candidate wheel with `[mfa]` plus whichever G2P extras you need (verified runtime versions: CPython 3.12.12, `espeakng-loader` 0.2.4, `g2pk2` 0.0.3, `epitran` 1.35.3):
+The MFA runtime targets Apple Silicon macOS 26+ and Linux x86_64 with glibc 2.28+ on CPython 3.11–3.13. In a new project directory, pin Python 3.12 and install a local candidate wheel with `[mfa]` plus whichever G2P extras you need (verified runtime versions: CPython 3.12.12, `espeakng-loader` 0.2.4, `g2pk2` 0.0.3, `epitran` 1.35.3):
 
 ```sh
 uv init --python 3.12
