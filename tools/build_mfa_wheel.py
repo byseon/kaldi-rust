@@ -93,7 +93,8 @@ def build(output, mfa, pynini=None, notice=None):
             dest.write(notice, f"{dist}/licenses/OpenFst-COPYING")
         else:
             dest.write(ROOT / "tools/mfa_sqlite.py", "kaldi_rust_mfa/mfa_sqlite.py")
-            requires.append("pynini==2.1.7")
+        # uv lock may use any platform's metadata to resolve all environments.
+        requires.append("pynini==2.1.7; sys_platform == 'linux'")
         headers = ["Metadata-Version: 2.4", "Name: kaldi-rust-mfa", f"Version: {version}",
                    "Summary: Private Montreal Forced Aligner runtime for kaldi-rust",
                    "Requires-Python: >=3.11,<3.14", *[f"Requires-Dist: {r}" for r in requires]]

@@ -56,3 +56,19 @@ class SqliteTests(unittest.TestCase):
                 with self.assertRaises(sqlite3.Error):
                     import_intervals(db, words, phones)
                 self.assertEqual(conn.execute("select count(*) from sqlite_master where type='table'").fetchone(), (0,))
+
+
+class RuntimeMetadataTests(unittest.TestCase):
+    def test_universal_lock_uses_external_pynini_only_on_linux(self):
+        from email.parser import BytesParser
+        from zipfile import ZipFile
+        wheels = list((ROOT / 'dist').glob('kaldi_rust_mfa-0.1.0a7-*.whl'))
+        self.assertEqual(len(wheels), 4)
+        requirements = set()
+        for path in wheels:
+            with ZipFile(path) as archive:
+                metadata = archive.read('kaldi_rust_mfa-0.1.0a7.dist-info/METADATA')
+                fields = BytesParser().parsebytes(metadata)
+                requirements.add(tuple(sorted(fields.get_all('Requires-Dist'))))
+        self.assertEqual(len(requirements), 1)
+        self.assertIn("pynini==2.1.7; sys_platform == 'linux'", requirements.pop())
