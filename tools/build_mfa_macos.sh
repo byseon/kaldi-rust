@@ -20,7 +20,9 @@ done
 cd "$build"
 prefix="$build/prefix"
 export MACOSX_DEPLOYMENT_TARGET=14.0
-curl -fL --retry 3 -o openfst.tar.gz https://www.openfst.org/twiki/pub/FST/FstDownload/openfst-1.8.4.tar.gz
+# The upstream server returns HTTP 403 to some GitHub-hosted macOS runners.
+curl -fL --retry 3 -o openfst.tar.gz https://distfiles.macports.org/openfst/openfst-1.8.4.tar.gz ||
+    curl -fL --retry 3 -o openfst.tar.gz https://www.openfst.org/twiki/pub/FST/FstDownload/openfst-1.8.4.tar.gz
 echo 'a8ebbb6f3d92d07e671500587472518cfc87cb79b9a654a5a8abb2d0eb298016  openfst.tar.gz' | shasum -a 256 -c -
 tar xf openfst.tar.gz
 (
