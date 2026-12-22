@@ -107,6 +107,18 @@ def check_wheel(path):
         metadata, = (n for n in wheel.namelist() if n.count("/") == 1 and n.endswith(".dist-info/METADATA"))
         prefix = metadata.rsplit("/", 1)[0] + "/licenses/"
         headers = BytesParser().parsebytes(wheel.read(metadata))
+        if headers.get("Name") == "kaldi-rust-mfa":
+            vendor = "kaldi_rust_mfa/_vendor/"
+            if not wheel.read(vendor + "montreal_forced_aligner-3.4.4.dist-info/licenses/LICENSE"):
+                raise ValueError(f"{path}: missing MFA license")
+            if "macosx" in path.name:
+                if not wheel.read(vendor + "pynini-2.1.7.dist-info/licenses/LICENSE"):
+                    raise ValueError(f"{path}: missing Pynini license")
+                if ("OpenFst-COPYING" not in headers.get_all("License-File", []) or
+                        wheel.read(prefix + "OpenFst-COPYING") != (LICENSES / "OpenFst-COPYING.txt").read_bytes()):
+                    raise ValueError(f"{path}: missing or changed OpenFst notice")
+            print(f"{path.name}: verified bundled runtime notices")
+            return
         if headers.get("License-Expression") != "Apache-2.0":
             raise ValueError(f"{path}: expected Apache-2.0 in License-Expression")
         declared = set(headers.get_all("License-File", []))

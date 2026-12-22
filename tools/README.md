@@ -4,7 +4,7 @@
 
 For the six-layer chain2 TDNN, start with the [mini LibriSpeech CPU recipe](../egs/mini_librispeech/chain2/README.md). It calls `prepare_chain2_training_examples.sh` to build the training examples, `train_chain2_cpu.py` to run the scheduled training jobs and decode, and `score_chain2_dev.py` to score the development lattices.
 
-`build_mfa_macos.sh` builds the MFA runtime libraries and combines them with a core Rust wheel. [MFA platform and build requirements](../docs/mfa.md)
+`build_mfa_macos.sh` builds separate Apple Silicon MFA runtimes for CPython 3.11–3.13. [MFA platform and build requirements](../docs/mfa.md)
 
 To check phone substitutions against human annotations, use a local copy of [SpeechOcean762](https://github.com/jimbozhang/speechocean762/tree/613968e3b0b789fc33936fb5eba1973176ba7d11) and an installed MFA-enabled wheel from this checkout. Run the command below from your uv project, with the repository path adjusted as needed.
 

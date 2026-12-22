@@ -21,13 +21,13 @@ The yellow box marks *brother* (1.12–1.42 s). Listen to the full recording, th
 
 ### MFA 설치
 
-macOS 26 이상인 Apple Silicon Mac에서 kaldi-rust 저장소 밖에 CPython 3.12 프로젝트를 만드세요.
+Apple Silicon Mac(macOS 26 이상)과 Linux x86_64(glibc 2.28 이상)에서 CPython 3.11~3.13을 지원합니다. 저장소 밖에 새 프로젝트를 만드세요.
 
 ```sh
 mkdir mfa-demo
 cd mfa-demo
-uv init --python 3.12
-uv add 'kaldi-rust[mfa]'
+uv init --python '>=3.11,<3.14'
+uv add 'kaldi-rust[mfa]==0.1.0a7'
 uv run mfa version
 ```
 
@@ -41,7 +41,7 @@ uv run mfa align corpus english.dict english_us_arpa.zip grids --num_jobs 1 --si
 
 Rust가 발음 그래프를 만들고 정렬하면 MFA가 단어와 음소의 시간 구간을 TextGrid에 기록합니다. [녹음·전사 준비부터 TextGrid 출력까지](#align-speech-with-montreal-forced-aligner)
 
-macOS용 MFA wheel에는 Kalpy와 MFA의 MIT 고지, 함께 배포하는 Kaldi 라이브러리의 Mikolov RNNLM·libc++ 고지가 들어 있습니다. [배포 파일 안의 고지 위치와 원문](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md#notices-in-the-published-macos-mfa-wheel)
+MFA 런타임은 MFA의 라이선스 고지를 포함하며 Kalpy는 별도로 설치됩니다. [배포 파일 안의 고지 위치와 원문](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md#notices-in-the-published-macos-mfa-wheel)
 
 ### 녹음 한 개를 언어 태그로 정렬하기
 
@@ -105,7 +105,7 @@ uv run kaldi-rust-multilingual-align --batch recordings.jsonl
 
 ### 독립 Kaldi 도구 설치와 CPU·GPU 학습
 
-0.1.0a6 기본 wheel은 Apple Silicon Mac(macOS 11 이상)과 x86_64 Linux(glibc 2.28 이상)에서 CPython 3.10 이상을 지원합니다. uv가 PyPI에서 환경에 맞는 wheel을 설치하므로 Rust 컴파일러나 소스 코드는 필요하지 않습니다. [PyPI 패키지](https://pypi.org/project/kaldi-rust/)
+0.1.0a7 기본 wheel은 Apple Silicon Mac(macOS 11 이상)과 x86_64 Linux(glibc 2.28 이상)에서 CPython 3.10 이상을 지원합니다. uv가 PyPI에서 환경에 맞는 wheel을 설치하므로 Rust 컴파일러나 소스 코드는 필요하지 않습니다. [PyPI 패키지](https://pypi.org/project/kaldi-rust/)
 
 ```sh
 uv venv --python 3.12 .venv-kaldi
@@ -144,7 +144,7 @@ Prebuilt core wheels support standard CPython 3.10+ on Apple Silicon (macOS 11+)
 | Kaldi tools and CPU training | Apple Silicon or Linux x86_64 | `uv pip install kaldi-rust` |
 | Basic chain TDNN on Metal (wgpu) | Apple Silicon | `uv pip install kaldi-rust` |
 | Basic chain TDNN on CUDA (PyTorch) | Linux x86_64 with an NVIDIA driver | `uv pip install --torch-backend=auto 'kaldi-rust[torch]'` |
-| Corpus alignment with bundled MFA 3.4.4 | Apple Silicon, macOS 26+, CPython 3.12 | `uv pip install 'kaldi-rust[mfa]'` |
+| Corpus alignment with bundled MFA 3.4.4 | CPython 3.11–3.13 on Apple Silicon macOS 26+ or Linux x86_64 (glibc 2.28+) | `uv pip install 'kaldi-rust[mfa]'` |
 
 ## Contents
 
@@ -160,19 +160,19 @@ MFA reads the corpus and exports the TextGrid. kaldi-rust compiles the transcrip
 
 ### 1. Install the wheel and MFA
 
-The MFA-enabled kaldi-rust wheel targets **Apple Silicon, macOS 26 or later, and CPython 3.12**. Create a new project outside the kaldi-rust checkout. uv can fetch the requested Python version. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+The MFA extra targets **CPython 3.11–3.13 on Apple Silicon macOS 26+ or Linux x86_64 with glibc 2.28+**. Create a new project outside the kaldi-rust checkout. uv can fetch the requested Python version. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```sh
 mkdir mfa-demo
 cd mfa-demo
-uv init --python 3.12
-uv add 'kaldi-rust[mfa]'
+uv init --python '>=3.11,<3.14'
+uv add 'kaldi-rust[mfa]==0.1.0a7'
 uv run mfa version
 ```
 
-`uv run mfa version` prints `3.4.4`. The platform wheel includes upstream MFA and its bindings. `uv run mfa align` uses the Rust aligner. [Runtime details](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#runtime)
+`uv run mfa version` prints `3.4.4`. The extra installs the matching kaldi-rust-mfa runtime and its dependencies. `uv run mfa align` uses the Rust aligner. [Runtime details](https://github.com/byseon/kaldi-rust/blob/main/docs/mfa.md#runtime)
 
-`uv add` records the dependency in `pyproject.toml`, writes `uv.lock`, and installs it in the project environment. When you share this project, include both files and `.python-version`. On another supported Mac, run `uv sync` in the project directory to install the locked versions. [uv project guide](https://docs.astral.sh/uv/guides/projects/)
+`uv add` records the dependency in `pyproject.toml`, writes `uv.lock`, and installs it in the project environment. When you share this project, include both files and `.python-version`. On another supported computer, run `uv sync` in the project directory to install the locked versions. [uv project guide](https://docs.astral.sh/uv/guides/projects/)
 
 ### 2. Prepare a recording and transcript
 
@@ -310,7 +310,7 @@ The command reads the transcripts first, loads each distinct acoustic model once
 
 ## Install the standalone Kaldi tools
 
-Install the prebuilt wheel from PyPI on Apple Silicon (macOS 11+) or x86_64 Linux (glibc 2.28+). The 0.1.0a6 core wheels support CPython 3.10 or newer. Run these commands in any directory. [PyPI package](https://pypi.org/project/kaldi-rust/)
+Install the prebuilt wheel from PyPI on Apple Silicon (macOS 11+) or x86_64 Linux (glibc 2.28+). The 0.1.0a7 core wheels support CPython 3.10 or newer. Run these commands in any directory. [PyPI package](https://pypi.org/project/kaldi-rust/)
 
 ```sh
 uv venv --python 3.12 .venv
@@ -481,4 +481,4 @@ The second project goal is to use the port to train and evaluate ASR on utteranc
 
 Original kaldi-rust code is licensed under Apache 2.0. Kaldi, OpenFst and other third-party contributions retain their applicable licenses and notices. The wheel includes the project license and third-party notices. [Apache 2.0 license](https://github.com/byseon/kaldi-rust/blob/main/LICENSE) · [Distribution and attributions](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md)
 
-The macOS MFA wheel includes the upstream MIT notices for Kalpy and MFA, plus the Mikolov RNNLM and libc++ notices for its bundled Kaldi libraries. [Notice locations in the published wheel](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md#notices-in-the-published-macos-mfa-wheel)
+The runtime includes the MFA license. Kalpy is installed separately. [Notice locations in the published wheel](https://github.com/byseon/kaldi-rust/blob/main/docs/licensing.md#notices-in-the-published-macos-mfa-wheel)

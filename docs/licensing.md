@@ -11,14 +11,15 @@ The project's original code is licensed under Apache 2.0. Cargo and Python packa
 | Rust MFCC / GMM / graph and related implementations | Corresponding Kaldi and OpenFst attributions are under `licenses/`. Explicit adaptations of split-radix FFT, mel/DCT operations, compressed matrices, weighted determinization and FST minimization identify their source in the Rust module. |
 | Direct Cargo dependencies | The locked `kaldi-fbank` and `nalgebra` packages declare Apache-2.0. PyO3, rustfst and tempfile offer MIT or Apache-2.0. The kaldi-fbank project credits kaldi-native-fbank and Kaldi. |
 | Transitive dependencies and standard library | The wheel includes permission texts, package versions and attribution from the locked Cargo packages, including build-only and target-specific entries. Examples of additional terms are Unicode-3.0 in unicode-ident and the LLVM exception in target-lexicon. Rust's standard-library copyright report comes from the release compiler. |
-| MFA-enabled platform wheel | Upstream MFA 3.4.4, Kalpy 0.10.6 and Pynini 2.1.7 retain their distribution licenses in the bundled packages. The wheel includes Kaldi, OpenFst, PortAudio and pybind11 notices with additional source-specific terms for the distributed native code. |
+| MFA runtime 0.1.0a7 | The runtime keeps the upstream MFA license and, on macOS, Pynini licenses and OpenFst notice. Kalpy is installed separately. |
+| MFA-enabled platform wheel 0.1.0a6 | Upstream MFA 3.4.4, Kalpy 0.10.6 and Pynini 2.1.7 retain their distribution licenses in the bundled packages. The wheel includes Kaldi, OpenFst, PortAudio and pybind11 notices with additional source-specific terms for the distributed native code. |
 | Recipe scripts, speech, dictionaries and models | Upstream recipes run from a separate checkout. Corpus downloads, dictionaries and acoustic models are obtained separately and have their own terms. |
 
 The dependency inventory includes full notice texts and supplementary permissions that occur only in crate sources, including PyO3's buffer implementation and memoffset. The wheel's `.dist-info/METADATA` exposes each packaged notice through `License-File`. [Cargo dependency notices](../licenses/Rust-dependencies.txt) · [Rust standard-library report](../licenses/Rust-Std-COPYRIGHT.html) · [kaldi-fbank](https://github.com/ryaningli/kaldi-fbank)
 
 ## Notices in the published macOS MFA wheel
 
-The CPython 3.12 Apple Silicon wheel for macOS 26+ bundles Kalpy 0.10.6, MFA 3.4.4 and native Kaldi libraries. The MIT licenses for Kalpy and MFA permit redistribution with their copyright and permission notices. Both upstream license files are present under `kaldi_rust/_mfa_vendor/`, in each distribution’s `.dist-info/licenses/LICENSE`. [Kalpy license](https://github.com/MontrealCorpusTools/kalpy/blob/main/LICENSE) · [MFA 3.4.4 release](https://pypi.org/project/Montreal-Forced-Aligner/3.4.4/)
+The 0.1.0a6 CPython 3.12 Apple Silicon wheel for macOS 26+ bundles Kalpy 0.10.6, MFA 3.4.4 and native Kaldi libraries. The MIT licenses for Kalpy and MFA permit redistribution with their copyright and permission notices. Both upstream license files are present under `kaldi_rust/_mfa_vendor/`, in each distribution’s `.dist-info/licenses/LICENSE`. [Kalpy license](https://github.com/MontrealCorpusTools/kalpy/blob/main/LICENSE) · [MFA 3.4.4 release](https://pypi.org/project/Montreal-Forced-Aligner/3.4.4/)
 
 | Bundled library | Source-specific notice in the wheel |
 | --- | --- |
