@@ -215,3 +215,49 @@ def test_rejects_non_16k_model_sample_frequency_early(monkeypatch, specs):
 def test_validation_errors(monkeypatch, specs):
     with pytest.raises(ValueError):
         _run(monkeypatch, specs)
+
+
+def test_trim_cmvn_uses_padded_activity_for_stats_and_decodes_full_wave(monkeypatch):
+    segment = SimpleNamespace(wave=np.zeros(16000, dtype=np.float32))
+    segment.wave[3200:4800] = 0.25
+    segment.wave[8000:9600] = -0.5
+    original = segment.wave.copy()
+    stats = object()
+
+    def extract(wave, *, compress):
+        assert not compress
+        np.testing.assert_array_equal(wave, original[2880:9920] * 32768)
+        return 'mfccs'
+
+    def compute(inputs):
+        assert inputs == ['mfccs']
+        return stats
+
+    class Utterance:
+        def __init__(self, source, text):
+            assert source is segment
+
+        def generate_features(self, archive, *, cmvn):
+            assert cmvn is stats
+            return archive._bank.generate()
+
+    monkeypatch.setitem(sys.modules, 'kalpy.utterance', SimpleNamespace(Utterance=Utterance))
+    computer = SimpleNamespace(compute_cmvn_from_features=compute)
+    monkeypatch.setitem(sys.modules, 'kalpy.feat.cmvn', SimpleNamespace(CmvnComputer=lambda: computer))
+    bank = _FakeBank('en', _rows(100), _opts(False), [], {}, [])
+    bank.archive.mfcc_computer = SimpleNamespace(compute_mfccs_for_export=extract)
+    graph = SimpleNamespace(columns={('en', 1): 0})
+    raw, shift, _ = _acoustics(segment, graph, {'en': bank}, retain_features=False, trim_cmvn=True)
+    assert len(raw) == 100
+    assert shift == pytest.approx(0.01)
+    np.testing.assert_array_equal(segment.wave, original)
+
+
+@pytest.mark.parametrize('wave', [
+    np.zeros(16000), np.full(16000, 0.001), np.ones(16000),
+    np.pad(np.ones(100), 8000), np.array([]),
+])
+def test_trim_cmvn_fallback(wave):
+    from kaldi_rust.codeswitch import _cmvn_wave
+
+    assert _cmvn_wave(wave) is None

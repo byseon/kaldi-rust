@@ -268,7 +268,23 @@ def _snipped_row_indices(canonical_count, native_count, hop, window):
 _KALPY_SAMPLE_FREQUENCY = 16000
 
 
-def _acoustics(segment, graph, banks, *, retain_features):
+def _cmvn_wave(wave):
+    """Return a speech-bounded window for statistics only, or None for full CMVN."""
+    import numpy as np
+
+    active = np.flatnonzero(np.abs(wave) > 0.002)
+    if not active.size:
+        return None
+    # Keep 20 ms of context on each side and require at least 100 ms for stats.
+    pad = _KALPY_SAMPLE_FREQUENCY // 50
+    start = max(0, int(active[0]) - pad)
+    stop = min(len(wave), int(active[-1]) + 1 + pad)
+    if stop - start < _KALPY_SAMPLE_FREQUENCY // 10 or stop - start == len(wave):
+        return None
+    return wave[start:stop]
+
+
+def _acoustics(segment, graph, banks, *, retain_features, trim_cmvn=False):
     import numpy as np
     from kalpy.utterance import Utterance
 
@@ -332,8 +348,20 @@ def _acoustics(segment, graph, banks, *, retain_features):
     canonical_count = None
     snipped_counts = {}
     features_by_language = {}
+    stats_wave = _cmvn_wave(segment.wave) if trim_cmvn else None
     for lang, bank in ordered:
-        feats = Utterance(segment, '').generate_features(bank.archive).numpy()
+        utterance = Utterance(segment, '')
+        if stats_wave is None:
+            feats = utterance.generate_features(bank.archive).numpy()
+        else:
+            from kalpy.feat.cmvn import CmvnComputer
+
+            # Match Segment.kaldi_wave scaling. Decode every original frame.
+            mfccs = bank.archive.mfcc_computer.compute_mfccs_for_export(
+                np.round(stats_wave * 32768), compress=False,
+            )
+            stats = CmvnComputer().compute_cmvn_from_features([mfccs])
+            feats = utterance.generate_features(bank.archive, cmvn=stats).numpy()
         native_count = len(feats)
         if native_count <= 0:
             raise ValueError('models must produce nonempty features on the same frame grid')
@@ -703,8 +731,11 @@ def alignment_session(words, models, dictionaries=None, *, generate_oovs=_DEFAUL
 def align_words(audio, words, models, dictionaries=None, *, acoustic_scale=0.1, en_frame_bias=0.0,
                 score_candidates=True, candidate_weighting='uniform', g2p_engine=None,
                 g2p_engines=None, g2p_voices=None, g2p_models=None, generate_oovs=_DEFAULT_G2P,
-                include_ipa=False, detect_quiet_pauses=False):
+                include_ipa=False, detect_quiet_pauses=False, trim_cmvn=False):
     """Align tagged words using language-keyed MFA archives, optionally scoring candidates.
+
+    With ``trim_cmvn=True``, quiet edges are excluded from normalization
+    statistics only. The decoder retains the original recording timeline.
 
     When ``score_candidates=True``, each aligned word and aligned phone receives
     fixed-interval candidate scores over its supplied competitor set (declared or
@@ -725,6 +756,8 @@ def align_words(audio, words, models, dictionaries=None, *, acoustic_scale=0.1, 
             kwargs['candidate_weighting'] = candidate_weighting
         if include_ipa:
             kwargs['include_ipa'] = True
+        if trim_cmvn:
+            kwargs['trim_cmvn'] = True
         if detect_quiet_pauses:
             kwargs['detect_quiet_pauses'] = True
         return align(audio, words, **kwargs)
@@ -865,7 +898,7 @@ def _align_recording(audio, words, *, language_models, entries, entry_sources=No
                      g2p_config=None, model_paths=None, model_keys=None, span_cache=None,
                      phone_model_cache=None, acoustic_scale=0.1, en_frame_bias=0.0,
                      score_candidates=True, candidate_weighting='uniform',
-                     include_ipa=False, detect_quiet_pauses=False):
+                     include_ipa=False, detect_quiet_pauses=False, trim_cmvn=False):
     if not math.isfinite(acoustic_scale) or acoustic_scale <= 0 or not math.isfinite(en_frame_bias):
         raise ValueError('expected a positive finite acoustic scale and finite English frame bias')
     candidate_weighting = _validate_candidate_weighting(candidate_weighting)
@@ -884,7 +917,8 @@ def _align_recording(audio, words, *, language_models, entries, entry_sources=No
     silence_prons = {l: bank.candidate((bank.silence,), 1.0, silence=True) for l, bank in banks.items()}
     graph = JointGraph(words, variants, silence_prons, banks)
 
-    raw, frame_shift, features = _acoustics(segment, graph, banks, retain_features=score_candidates)
+    options = {'trim_cmvn': True} if trim_cmvn else {}
+    raw, frame_shift, features = _acoustics(segment, graph, banks, retain_features=score_candidates, **options)
     joint = _viterbi_scores(raw, graph.columns, banks, en_frame_bias=en_frame_bias)
     if detect_quiet_pauses:
         joint = _quiet_pause_scores(joint, segment.wave, frame_shift, graph,
@@ -980,6 +1014,8 @@ def main(argv=None):
                         help='override the external G2P voice or language/script code for this tag')
     parser.add_argument('--ipa', action='store_true',
                         help='include optional model-specific IPA phone labels in JSON output')
+    parser.add_argument('--trim-cmvn', action='store_true',
+                        help='exclude quiet edges from CMVN statistics while decoding the full recording')
     parser.add_argument('--detect-quiet-pauses', action='store_true',
                         help='prefer silence during sustained low-energy audio pauses')
     parser.add_argument(
@@ -1013,6 +1049,8 @@ def main(argv=None):
             align_kwargs['candidate_weighting'] = args.candidate_weighting
         if args.ipa:
             align_kwargs['include_ipa'] = True
+        if args.trim_cmvn:
+            align_kwargs['trim_cmvn'] = True
         if args.detect_quiet_pauses:
             align_kwargs['detect_quiet_pauses'] = True
         result = align_words(args.audio, json.loads(args.transcript.read_text(encoding='utf8')),

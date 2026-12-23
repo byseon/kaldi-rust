@@ -484,6 +484,15 @@ Path("tagged.txt").write_text(" ".join(line for _, line in clips), encoding="utf
 
 The public video below shows one speaker greeting viewers in 50 languages. The complete audio was resampled to 16 kHz and aligned in one run. The input supplied seven native target models, the original sequence of greetings, and approximate pronunciations in the English acoustic model for the 43 other greetings. No video timestamps were passed to the decoder. This tests a sequence of isolated words with pauses. The source does not document whether its producer edited any takes. [Original video and greeting sequence](https://www.youtube.com/watch?v=ygqRyEme9HE)
 
+For clips with quiet padding, pass `--trim-cmvn` to the multilingual aligner or
+`trim_cmvn=True` to `align_words` or the callable returned by `alignment_session`.
+This opt-in setting estimates normalization statistics between the first and last
+samples exceeding 0.002 in absolute amplitude (full scale 1), retaining 20 ms
+of context on either side. Internal pauses and all original decoding frames are
+preserved. Empty activity or a window shorter than 100 ms uses full-recording
+statistics. This fixed threshold may miss soft speech or include background noise.
+The default remains full-recording normalization.
+
 For recordings with long, quiet gaps, pass `--detect-quiet-pauses` to the multilingual aligner. It measures energy on the recording timeline and favors pause states during sustained low-energy runs of at least 200 ms. Word and pronunciation constraints continue to apply. This is an optional adjustment for audio in which pauses stand out above the background variation.
 
 | Target | Word | Start (s) | End (s) |
