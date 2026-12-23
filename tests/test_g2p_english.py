@@ -36,6 +36,11 @@ class EnglishTests(unittest.TestCase):
                 g2p_english.predict_span('en', ['cat'])
         predict.assert_called_once_with('cat')
 
+    def test_ellipsis_does_not_become_a_phone(self):
+        self.assertEqual(g2p_english._phones(['HH', 'AY1', '...'], 'hi...'), ('HH', 'AY1'))
+        with self.assertRaisesRegex(ValueError, 'no phones'):
+            g2p_english._phones(['...'], '...')
+
     def test_invalid_output(self):
         for output in ([], ['!'], ['<unk>'], ['AH0', '<pad>']):
             with self.subTest(output=output), patch.object(

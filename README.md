@@ -27,7 +27,7 @@ Apple Silicon Mac(macOS 26 이상)과 Linux x86_64(glibc 2.28 이상)에서 CPyt
 mkdir mfa-demo
 cd mfa-demo
 uv init --python '>=3.11,<3.14'
-uv add 'kaldi-rust[mfa]==0.1.0a7'
+uv add 'kaldi-rust[mfa]==0.1.0a8'
 uv run mfa version
 ```
 
@@ -105,7 +105,7 @@ uv run rust-mfa multilingual --batch recordings.jsonl
 
 ### 독립 Kaldi 도구 설치와 CPU·GPU 학습
 
-0.1.0a7 기본 wheel은 Apple Silicon Mac(macOS 11 이상)과 x86_64 Linux(glibc 2.28 이상)에서 CPython 3.10 이상을 지원합니다. uv가 PyPI에서 환경에 맞는 wheel을 설치하므로 Rust 컴파일러나 소스 코드는 필요하지 않습니다. [PyPI 패키지](https://pypi.org/project/kaldi-rust/)
+0.1.0a8 기본 wheel은 Apple Silicon Mac(macOS 11 이상)과 x86_64 Linux(glibc 2.28 이상)에서 CPython 3.10 이상을 지원합니다. uv가 PyPI에서 환경에 맞는 wheel을 설치하므로 Rust 컴파일러나 소스 코드는 필요하지 않습니다. [PyPI 패키지](https://pypi.org/project/kaldi-rust/)
 
 ```sh
 uv venv --python 3.12 .venv-kaldi
@@ -166,7 +166,7 @@ The MFA extra targets **CPython 3.11–3.13 on Apple Silicon macOS 26+ or Linux 
 mkdir mfa-demo
 cd mfa-demo
 uv init --python '>=3.11,<3.14'
-uv add 'kaldi-rust[mfa]==0.1.0a7'
+uv add 'kaldi-rust[mfa]==0.1.0a8'
 uv run mfa version
 ```
 
@@ -310,7 +310,7 @@ The command reads the transcripts first, loads each distinct acoustic model once
 
 ## Install the standalone Kaldi tools
 
-Install the prebuilt wheel from PyPI on Apple Silicon (macOS 11+) or x86_64 Linux (glibc 2.28+). The 0.1.0a7 core wheels support CPython 3.10 or newer. Run these commands in any directory. [PyPI package](https://pypi.org/project/kaldi-rust/)
+Install the prebuilt wheel from PyPI on Apple Silicon (macOS 11+) or x86_64 Linux (glibc 2.28+). The 0.1.0a8 core wheels support CPython 3.10 or newer. Run these commands in any directory. [PyPI package](https://pypi.org/project/kaldi-rust/)
 
 ```sh
 uv venv --python 3.12 .venv
