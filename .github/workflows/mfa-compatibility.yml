@@ -44,7 +44,7 @@ jobs:
         run: |
           uv venv --python "${{ matrix.python }}" .smoke
           source .smoke/bin/activate
-          uv pip install --only-binary :all: --find-links wheels 'kaldi-rust[mfa]==0.1.0a8'
+          uv pip install --only-binary :all: --find-links wheels 'kaldi-rust[mfa]==0.1.0a9'
           uv pip check
           test "$(mfa version)" = 3.4.4
           rust-mfa --version
