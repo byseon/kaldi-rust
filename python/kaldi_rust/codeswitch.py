@@ -77,7 +77,7 @@ def _dictionary(path, wanted):
         for line in stream:
             fields = line.strip().split('\t')
             word = fields[0].lower()
-            if word not in wanted:
+            if not word or (wanted is not None and word not in wanted):
                 continue
             if len(fields) not in (2, 3, 6):
                 raise ValueError(f'{path}: expected an MFA tab-delimited entry for {word!r}')
@@ -951,7 +951,7 @@ def _align_recording(audio, words, *, language_models, entries, entry_sources=No
         model_paths or {}, model_keys or {}, span_cache if span_cache is not None else {},
     )
     from kalpy.data import Segment
-    segment = Segment(Path(audio))
+    segment = audio if isinstance(audio, Segment) else Segment(Path(audio))
 
     silence_prons = {l: bank.candidate((bank.silence,), 1.0, silence=True) for l, bank in banks.items()}
     graph = JointGraph(words, variants, silence_prons, banks)

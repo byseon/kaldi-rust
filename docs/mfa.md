@@ -198,34 +198,41 @@ available CPU divided by concurrent alignments. Leave `acoustic_threads` unset
 for mixed languages, frame bias, quiet-pause weighting or pronunciation scoring.
 The original path remains the default.
 
-For a long-lived service, set `cache_spans=False` on `alignment_session` to avoid
-retaining each sentence in the pronunciation cache across requests. The session
-still keeps acoustic models and vocabulary entries open. Use one session per
-simultaneous alignment or serialize calls to a shared session.
+#### Serving multiple recordings with one model
 
-For a fixed pool, pass one `HmmCache` to each session to share the immutable
-Rust HMM when the decision tree and model bytes match. Each session still
-owns its own archive and Python caches. Decoding scratch space is per call.
-Keep the cache scoped to that pool as it holds strong references to the models.
+Create one `Aligner` per worker at startup. Calls to `align` can overlap on
+that same instance. The language, acoustic model and pronunciation source
+are set by the caller. This example uses English.
 
 ```python
-from contextlib import ExitStack
-from concurrent.futures import ThreadPoolExecutor
-from kaldi_rust.codeswitch import HmmCache, alignment_session
+from kaldi_rust import Aligner
 
-# jobs is a list of two (audio_path, tagged_words) pairs.
-cache = HmmCache()
-with ExitStack() as stack:
-    calls = [stack.enter_context(alignment_session(
-        words, {"en": model_path}, g2p_engines={"en": "g2p_en"},
-        cache_spans=False, hmm_cache=cache,
-    )) for _, words in jobs]
-    with ThreadPoolExecutor(max_workers=2) as workers:
-        futures = [workers.submit(align, audio, words, score_candidates=False,
-                                   trim_cmvn=True, acoustic_threads=2)
-                   for align, (audio, words) in zip(calls, jobs)]
-        results = [f.result() for f in futures]
+aligner = Aligner(
+    model_path, language="en", g2p_engine="g2p_en", trim_cmvn=True,
+    max_concurrency=2, acoustic_threads=2,
+)
+# For each request, pass a WAV path or mono 16 kHz PCM16 or normalized float samples.
+result = aligner.align(audio, ["I", "have", "read"])
+# At worker shutdown, or use a context manager.
+aligner.close()
 ```
+
+For dictionary mode, pass `language="fr", dictionary=path` with the matching
+acoustic model. The dictionary is read once. For unknown words, supply token
+objects such as `{"word": "name", "pronunciations": ["..."]}` with valid model
+phones. External engines accept an optional `g2p_voice` when supported.
+Use `align_words` for mixed languages or candidate scores.
+
+Each call owns its features, pronunciation spans, graph, scores and traceback.
+The native HMM is shared. Cached phonemizers are guarded per engine. Extra
+callers wait when `max_concurrency` recordings are active. `close()` rejects
+new and waiting calls and waits for active work before releasing resources.
+Size the concurrency and acoustic thread limits together. Longer recordings
+increase per-request memory even with shared weights.
+
+The lower-level `alignment_session` also accepts `cache_spans=False` to avoid
+retaining sentences, and an optional caller-owned `HmmCache` to share frozen
+weights across sessions. A single `Aligner` handles both choices internally.
 
 #### Setup in a fresh uv environment
 
