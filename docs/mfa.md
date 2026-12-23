@@ -190,6 +190,19 @@ python -m nltk.downloader cmudict averaged_perceptron_tagger averaged_perceptron
 
 Select `--g2p-engine en=g2p_en` with the `english_us_arpa` acoustic model, or pass `g2p_engines={'en': 'g2p_en'}` to `alignment_session`. No MFA English dictionary is required. The adapter phonemizes each contiguous English span in one call for part-of-speech context. It groups expanded forms such as “21” back into one source word interval and fails if boundaries cannot be reconciled. Homograph accuracy depends on the backend and its POS tagger. Supply explicit pronunciations for tokens without pronounceable English text.
 
+For monolingual timestamps, pass `acoustic_threads=4` and `score_candidates=False`
+to `align_words` or to the callable returned by `alignment_session`. This keeps
+frame scores inside Rust and uses exact Viterbi search. The worker count includes
+the caller and accepts integers from 1 through 32. Start with one worker per
+available CPU divided by concurrent alignments. Leave `acoustic_threads` unset
+for mixed languages, frame bias, quiet-pause weighting or pronunciation scoring.
+The original path remains the default.
+
+For a long-lived service, set `cache_spans=False` on `alignment_session` to avoid
+retaining each sentence in the pronunciation cache across requests. The session
+still keeps acoustic models and vocabulary entries open. Use one session per
+simultaneous alignment or serialize calls to a shared session.
+
 #### Setup in a fresh uv environment
 
 The MFA runtime targets Apple Silicon macOS 26+ and Linux x86_64 with glibc 2.28+ on CPython 3.11–3.13. In a new project directory, install kaldi-rust with `[mfa]` plus whichever G2P extras you need (verified runtime versions: CPython 3.12.12, `espeakng-loader` 0.2.4, `g2pk2` 0.0.3, `epitran` 1.35.3):

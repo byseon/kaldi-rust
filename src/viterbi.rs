@@ -17,7 +17,11 @@ pub(crate) struct State {
     pub(crate) final_cost: Option<f64>,
 }
 
-fn graph(text: &str, pdfs: &[usize], costs: Option<&[f64]>) -> Result<Vec<State>, String> {
+pub(crate) fn graph(
+    text: &str,
+    pdfs: &[usize],
+    costs: Option<&[f64]>,
+) -> Result<Vec<State>, String> {
     // OpenFst text uses the first listed state as the start. Intern arbitrary
     // numeric labels so memory use depends on the number of states.
     let mut states = Vec::<State>::new();
