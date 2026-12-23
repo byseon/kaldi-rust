@@ -29,7 +29,7 @@ from .g2p import (
     parse_g2p_engines,
     parse_g2p_voices,
     parse_tag_paths,
-    predict_span_phones,
+    predict_span_variants,
 )
 
 
@@ -599,15 +599,17 @@ def _resolve_recording_variants(words, banks, entries, entry_sources, g2p_config
         cache_key = (lang, engine, voice, model_key, tuple(ordered_words))
         candidates = span_cache.get(cache_key)
         if candidates is None:
-            predicted = predict_span_phones(engine, lang, ordered_words, voice=voice)
+            predicted = predict_span_variants(engine, lang, ordered_words, voice=voice)
             candidates = [
-                _validated_candidate(banks[lang], phones, 1.0, lang=lang, word=word,
-                                     model_name=model_name, source=engine)
-                for word, phones in zip(ordered_words, predicted, strict=True)
+                [_validated_candidate(banks[lang], phones, 1.0, lang=lang, word=word,
+                                      model_name=model_name, source=engine)
+                 for phones in choices]
+                for word, choices in zip(ordered_words, predicted, strict=True)
             ]
             span_cache[cache_key] = candidates
-        for offset, candidate in enumerate(candidates):
-            variants[start + offset] = [candidate]
+        # Cache the alternatives, never the path selected for a particular recording.
+        for offset, choices in enumerate(candidates):
+            variants[start + offset] = choices
             sources[start + offset] = engine
 
     for i, token in enumerate(words):
@@ -975,7 +977,7 @@ def main(argv=None):
                         help='override the installed MFA G2P model for missing words in this tag')
     parser.add_argument('--g2p-engine', action='append', default=[], metavar='ENGINE|LANG=ENGINE[,...]',
                         help='G2P engine globally (NAME), per tag (LANG=NAME), or comma-separated list '
-                             '(repeatable; e.g. ko=g2pk2,en=mfa): mfa, espeak-ng, g2pk2, epitran')
+                             '(repeatable; e.g. ko=g2pk2,en=mfa): mfa, espeak-ng, g2pk2, epitran, g2p_en, g2p_en_variants')
     parser.add_argument('--g2p-voice', action='append', default=[], metavar='LANG=VOICE',
                         help='override the external G2P voice or language/script code for this tag')
     parser.add_argument('--ipa', action='store_true',
