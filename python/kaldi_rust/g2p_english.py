@@ -2,6 +2,7 @@
 from functools import lru_cache
 from itertools import groupby
 import re
+import unicodedata
 
 
 @lru_cache(maxsize=1)
@@ -23,6 +24,20 @@ def _phones(symbols, word):
     return tuple(phones)
 
 
+def _group_count(word):
+    """Count backend tokens for a source word without phonemizing it in isolation."""
+    if re.fullmatch(r"[a-zA-Z]+", word):
+        return 1
+    from g2p_en.expand import normalize_numbers
+    from g2p_en.g2p import word_tokenize
+
+    # Mirror g2p_en 2.1 text cleanup only for boundary accounting.
+    text = unicodedata.normalize('NFD', normalize_numbers(word)).lower()
+    text = re.sub(r"[^ a-z'.,?!-]", '', text)
+    text = text.replace('i.e.', 'that is').replace('e.g.', 'for example')
+    return len(word_tokenize(text))
+
+
 def predict_span(lang, ordered_words, *, voice=None):
     """Keep POS context across words and return one stressed ARPAbet tuple per token."""
     if lang.lower().replace('-', '_') not in {'en', 'en_us', 'english', 'english_us_arpa'}:
@@ -33,14 +48,18 @@ def predict_span(lang, ordered_words, *, voice=None):
         return []
     try:
         g2p = _backend()
-        # Digits and punctuation can expand or disappear during tokenization.
-        # Avoid a silent shift even when multiple changes cancel in the total count.
-        if all(re.fullmatch(r"[A-Za-z]+(?:'[A-Za-z]+)?", word) for word in ordered_words):
-            output = g2p(' '.join(ordered_words))
-            groups = [list(group) for lexical, group in groupby(output, lambda p: p != ' ') if lexical]
-            if len(groups) == len(ordered_words):
-                return [_phones(group, word) for word, group in zip(ordered_words, groups)]
-        return [_phones(g2p(word), word) for word in ordered_words]
+        output = g2p(' '.join(ordered_words))
+        groups = [list(group) for lexical, group in groupby(output, lambda p: p != ' ') if lexical]
+        counts = [_group_count(word) for word in ordered_words]
+        if not all(counts) or sum(counts) != len(groups):
+            raise ValueError('cannot reconcile g2p_en output with source word boundaries')
+        result = []
+        offset = 0
+        for word, count in zip(ordered_words, counts):
+            symbols = (p for group in groups[offset:offset + count] for p in group)
+            result.append(_phones(symbols, word))
+            offset += count
+        return result
     except LookupError as exc:
         raise RuntimeError(
             'g2p_en needs NLTK data. Run python -m nltk.downloader cmudict '

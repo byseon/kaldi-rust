@@ -17,16 +17,24 @@ class EnglishTests(unittest.TestCase):
         predict.assert_called_once_with('read read')
         self.assertEqual(phones, [('R', 'EH1', 'D'), ('R', 'IY1', 'D')])
 
-    def test_expansion_preserves_positions(self):
-        predict = Mock(side_effect=[['T', ' ', 'W'], ['K', 'AE1', 'T', '!']])
-        with patch.object(g2p_english, '_backend', return_value=predict):
-            self.assertEqual(g2p_english.predict_span('en-US', ['21', 'cat!']),
-                             [('T', 'W'), ('K', 'AE1', 'T')])
+    def test_expansion_preserves_positions_and_context(self):
+        predict = Mock(return_value=['AY1', ' ', 'HH', 'AE1', 'V', ' ', 'R', 'EH1', 'D',
+                                     ' ', 'T', ' ', 'W', ' ', 'B', 'UH1', 'K', 'S', ' ', '.'])
+        with patch.object(g2p_english, '_backend', return_value=predict), patch.object(
+            g2p_english, '_group_count', side_effect=[1, 1, 1, 2, 2]
+        ):
+            words = ['I', 'have', 'read', '21', 'books.']
+            phones = g2p_english.predict_span('en-US', words)
+        predict.assert_called_once_with('I have read 21 books.')
+        self.assertEqual(phones, [('AY1',), ('HH', 'AE1', 'V'), ('R', 'EH1', 'D'),
+                                  ('T', 'W'), ('B', 'UH1', 'K', 'S')])
 
-    def test_unexpected_split_regroups_by_word(self):
-        predict = Mock(side_effect=[['K', ' ', 'D'], ['K', 'D']])
+    def test_unexpected_split_fails_without_losing_context(self):
+        predict = Mock(return_value=['K', ' ', 'D'])
         with patch.object(g2p_english, '_backend', return_value=predict):
-            self.assertEqual(g2p_english.predict_span('en', ["can't"]), [('K', 'D')])
+            with self.assertRaisesRegex(ValueError, 'boundaries'):
+                g2p_english.predict_span('en', ['cat'])
+        predict.assert_called_once_with('cat')
 
     def test_invalid_output(self):
         for output in ([], ['!'], ['<unk>'], ['AH0', '<pad>']):

@@ -188,7 +188,7 @@ uv pip install '.[mfa,g2p-english]'
 python -m nltk.downloader cmudict averaged_perceptron_tagger averaged_perceptron_tagger_eng
 ```
 
-Select `--g2p-engine en=g2p_en` with the `english_us_arpa` acoustic model, or pass `g2p_engines={'en': 'g2p_en'}` to `alignment_session`. No MFA English dictionary is required. Ordinary English words are phonemized together for part-of-speech context. If a span contains numbers or punctuation outside simple contractions, or the backend changes the word count, the adapter phonemizes each input token separately. This keeps expansions such as “21” within a single word interval. Supply explicit pronunciations for tokens without pronounceable English text.
+Select `--g2p-engine en=g2p_en` with the `english_us_arpa` acoustic model, or pass `g2p_engines={'en': 'g2p_en'}` to `alignment_session`. No MFA English dictionary is required. The adapter phonemizes each contiguous English span in one call for part-of-speech context. It groups expanded forms such as “21” back into one source word interval and fails if boundaries cannot be reconciled. Homograph accuracy depends on the backend and its POS tagger. Supply explicit pronunciations for tokens without pronounceable English text.
 
 #### Setup in a fresh uv environment
 
