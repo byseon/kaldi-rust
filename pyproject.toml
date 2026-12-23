@@ -32,6 +32,7 @@ mfa = [
 g2p-espeak = ["phonemizer>=3.6.0", "espeakng-loader>=0.2.4"]
 g2p-korean = ["g2pk2", "python-mecab-ko; sys_platform != 'win32'"]
 g2p-epitran = ["epitran"]
+g2p-english = ["g2p-en>=2.1.0"]
 
 [project.scripts]
 rust-mfa = "kaldi_rust.mfa_command:main"

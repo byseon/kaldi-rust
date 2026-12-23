@@ -12,7 +12,7 @@ import tempfile
 LANG = r'[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*'
 
 DEFAULT_ENGINE = 'mfa'
-EXTERNAL_ENGINES = ('espeak-ng', 'g2pk2', 'epitran')
+EXTERNAL_ENGINES = ('espeak-ng', 'g2pk2', 'epitran', 'g2p_en')
 VALID_ENGINES = (DEFAULT_ENGINE, *EXTERNAL_ENGINES)
 PRONUNCIATION_SOURCES = ('explicit', 'dictionary', *VALID_ENGINES)
 DICTIONARY_IDS = {'mandarin_mfa': 'mandarin_china_mfa'}
@@ -21,11 +21,13 @@ ENGINE_EXTRAS = {
     'espeak-ng': 'g2p-espeak',
     'g2pk2': 'g2p-korean',
     'epitran': 'g2p-epitran',
+    'g2p_en': 'g2p-english',
 }
 ENGINE_MODULES = {
     'espeak-ng': 'g2p_espeak',
     'g2pk2': 'g2p_korean',
     'epitran': 'g2p_epitran',
+    'g2p_en': 'g2p_english',
 }
 
 

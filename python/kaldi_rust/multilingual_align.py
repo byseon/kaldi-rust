@@ -352,11 +352,13 @@ def main(argv=None):
                         help='override the installed MFA G2P model for missing words in this tag')
     parser.add_argument('--g2p-engine', action='append', default=[], metavar='ENGINE|LANG=ENGINE[,...]',
                         help='G2P engine globally (NAME), per tag (LANG=NAME), or comma-separated list '
-                             '(repeatable; e.g. fr=espeak-ng,es=epitran,ko=g2pk2): mfa, espeak-ng, g2pk2, epitran')
+                             '(repeatable; e.g. fr=espeak-ng,es=epitran,ko=g2pk2): mfa, espeak-ng, g2pk2, epitran, g2p_en')
     parser.add_argument('--g2p-voice', action='append', default=[], metavar='LANG=VOICE',
                         help='override the external G2P voice or language/script code for this tag')
     parser.add_argument('--ipa', action='store_true',
                         help='include optional model-specific IPA labels (JSON fields and TextGrid phones_ipa tier)')
+    parser.add_argument('--trim-cmvn', action='store_true',
+                        help='exclude quiet edges from CMVN statistics while decoding the full recording')
     parser.add_argument('--detect-quiet-pauses', action='store_true',
                         help='prefer silence during sustained low-energy audio pauses')
     parser.add_argument('--score-candidates', action='store_true',
@@ -405,6 +407,8 @@ def main(argv=None):
         base_align_kwargs = {}
         if args.ipa:
             base_align_kwargs['include_ipa'] = True
+        if args.trim_cmvn:
+            base_align_kwargs['trim_cmvn'] = True
         if args.detect_quiet_pauses:
             base_align_kwargs['detect_quiet_pauses'] = True
         with alignment_session(vocabulary, models, dictionaries, generate_oovs=generate,
