@@ -1,6 +1,6 @@
 # Kaldi command inventory
 
-kaldi-rust 0.1.0a8: 152/519 Kaldi command names, 367 missing.
+kaldi-rust 0.1.0a9: 152/519 Kaldi command names, 367 missing.
 
 Source: [Kaldi executable directories](https://github.com/kaldi-asr/kaldi/tree/e02e35f0254bb033fab73d1df99fc34123e31d56/src), including conditional Make and CMake targets. CMake also builds `apply-cmvn-online-cuda`. Installed names are executable console scripts owned by the selected wheel. Option coverage, model types and numerical agreement require execution tests.
 

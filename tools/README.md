@@ -6,7 +6,7 @@ For the six-layer chain2 TDNN, start with the [mini LibriSpeech CPU recipe](../e
 
 `build_mfa_macos.sh` adds Pynini and OpenFst to Apple Silicon kaldi-rust wheels for CPython 3.11–3.13. [MFA platform and build requirements](../docs/mfa.md)
 
-To check phone substitutions against human annotations, use a local copy of [SpeechOcean762](https://github.com/jimbozhang/speechocean762/tree/613968e3b0b789fc33936fb5eba1973176ba7d11) and a uv project with `kaldi-rust[mfa]==0.1.0a8`. The probe calls `rust-mfa multilingual` by default. Run the command below from your uv project, with the repository path adjusted as needed.
+To check phone substitutions against human annotations, use a local copy of [SpeechOcean762](https://github.com/jimbozhang/speechocean762/tree/613968e3b0b789fc33936fb5eba1973176ba7d11) and a uv project with `kaldi-rust[mfa]==0.1.0a9`. The probe calls `rust-mfa multilingual` by default. Run the command below from your uv project, with the repository path adjusted as needed.
 
 ```sh
 uv run python /path/to/kaldi-rust/tools/check_speechocean_gop.py \
