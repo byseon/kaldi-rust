@@ -63,3 +63,59 @@ def test_session_span_cache_opt_out(monkeypatch, enabled):
     with codeswitch.alignment_session(words, {'en': 'model.zip'}, g2p_engine='g2p_en',
                                       cache_spans=enabled) as align:
         assert align.keywords['span_cache'] == ({} if enabled else None)
+
+
+def test_shared_hmm_content_and_lifetime(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    calls = []
+
+    def build(tree, model):
+        calls.append((tree, model))
+        if model == b'bad':
+            raise ValueError('invalid model')
+        return object()
+
+    monkeypatch.setattr(_native, '_PronunciationHmm', build)
+    cache = codeswitch.HmmCache()
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        loaded = list(workers.map(lambda _: cache._load(b'tree', b'weights'), range(16)))
+    assert calls == [(b'tree', b'weights')]
+    assert all(model is loaded[0] for model in loaded)
+    assert cache._load(b'other', b'weights') is not loaded[0]
+    assert cache._load(b'tree', b'other') is not loaded[0]
+    assert codeswitch.HmmCache()._load(b'tree', b'weights') is not loaded[0]
+    for _ in range(2):
+        with pytest.raises(ValueError, match='invalid model'):
+            cache._load(b'tree', b'bad')
+
+
+def test_parallel_sessions_share_only_frozen_hmm(monkeypatch, hmm):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import ExitStack
+
+    monkeypatch.setattr(_native, '_PronunciationHmm', lambda *_: hmm)
+    cache = codeswitch.HmmCache()
+
+    def bank(path, root, *, hmm_cache):
+        return SimpleNamespace(hmm=hmm_cache._load(b'tree', b'weights'))
+
+    monkeypatch.setattr(codeswitch, 'LanguageModel', bank)
+    words = [{'lang': 'en', 'word': 'read'}]
+    with ExitStack() as stack:
+        sessions = [stack.enter_context(codeswitch.alignment_session(
+            words, {'en': 'model.zip'}, g2p_engine='g2p_en', cache_spans=False,
+            hmm_cache=cache)) for _ in range(4)]
+        banks = [s.keywords['language_models']['en'] for s in sessions]
+        assert len({id(b) for b in banks}) == 4
+        assert len({id(s.keywords['phone_model_cache']) for s in sessions}) == 4
+        assert all(b.hmm is hmm for b in banks)
+        assert all(s.keywords['span_cache'] is None for s in sessions)
+
+        def decode(i):
+            frames = [[math.sin(t + i + j) for j in range(39)] for t in range(128 + i)]
+            return banks[i].hmm.align_frames(frames, [0, 1, 2], FST, [0, 1, 2], 0.1, 2)
+
+        expected = [decode(i) for i in range(4)]
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            assert list(workers.map(decode, range(4))) == expected

@@ -12,12 +12,14 @@ from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
+from hashlib import sha256
 from itertools import groupby, product
 import json
 import math
 from pathlib import Path
 from typing import NamedTuple
 import tempfile
+from threading import Lock
 
 from . import _native
 from .g2p import (
@@ -111,8 +113,27 @@ def _validate(words):
 _UNRESOLVED_PHONE_MODEL = object()
 
 
+class HmmCache:
+    """Share immutable native acoustic models across a fixed pool of sessions.
+
+    The caller owns the cache. Drop it after opening all sessions to release
+    its references. No archive, transcript or decoder scratch data is cached.
+    """
+
+    def __init__(self):
+        self._lock = Lock()
+        self._models = {}
+
+    def _load(self, tree, model):
+        key = (sha256(tree).digest(), sha256(model).digest())
+        with self._lock:
+            if key not in self._models:
+                self._models[key] = _native._PronunciationHmm(tree, model)
+            return self._models[key]
+
+
 class LanguageModel:
-    def __init__(self, path, root):
+    def __init__(self, path, root, *, hmm_cache=None):
         from montreal_forced_aligner.models import AcousticModel
 
         self.path = Path(path)
@@ -123,8 +144,8 @@ class LanguageModel:
         table = (self.archive.directory / 'phones.txt').read_text(encoding='utf8')
         self.symbols = {name: int(idx) for name, idx in (line.split() for line in table.splitlines() if line)}
         self._phone_model = _UNRESOLVED_PHONE_MODEL
-        self.hmm = _native._PronunciationHmm(self.archive.tree_path.read_bytes(),
-                                             self.archive.alignment_model_path.read_bytes())
+        load = _native._PronunciationHmm if hmm_cache is None else hmm_cache._load
+        self.hmm = load(self.archive.tree_path.read_bytes(), self.archive.alignment_model_path.read_bytes())
 
     def resolve_phone_model(self):
         cached = getattr(self, '_phone_model', _UNRESOLVED_PHONE_MODEL)
@@ -669,8 +690,12 @@ def _resolve_recording_variants(words, banks, entries, entry_sources, g2p_config
 
 @contextmanager
 def alignment_session(words, models, dictionaries=None, *, generate_oovs=_DEFAULT_G2P,
-                      g2p_engine=None, g2p_engines=None, g2p_voices=None, g2p_models=None, cache_spans=True):
-    """Keep models open. Disable cache_spans for unrelated requests in long-lived services."""
+                      g2p_engine=None, g2p_engines=None, g2p_voices=None, g2p_models=None,
+                      cache_spans=True, hmm_cache=None):
+    """Keep models open. Disable cache_spans for unrelated requests in long-lived services.
+
+    Pass the same HmmCache to separate sessions to reuse frozen native weights.
+    """
     _validate(words)
     languages = sorted({w['lang'] for w in words})
     missing = sorted(set(languages) - models.keys())
@@ -722,7 +747,8 @@ def alignment_session(words, models, dictionaries=None, *, generate_oovs=_DEFAUL
             path = model_paths[lang]
             key = model_keys[lang]
             if key not in loaded:
-                loaded[key] = LanguageModel(path, Path(staging) / str(len(loaded)))
+                options = {} if hmm_cache is None else {'hmm_cache': hmm_cache}
+                loaded[key] = LanguageModel(path, Path(staging) / str(len(loaded)), **options)
             banks[lang] = loaded[key]
         yield partial(_align_recording, language_models=banks, entries=entries,
                       entry_sources=entry_sources, g2p_config=config,

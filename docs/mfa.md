@@ -203,6 +203,30 @@ retaining each sentence in the pronunciation cache across requests. The session
 still keeps acoustic models and vocabulary entries open. Use one session per
 simultaneous alignment or serialize calls to a shared session.
 
+For a fixed pool, pass one `HmmCache` to each session to share the immutable
+Rust HMM when the decision tree and model bytes match. Each session still
+owns its own archive and Python caches. Decoding scratch space is per call.
+Keep the cache scoped to that pool as it holds strong references to the models.
+
+```python
+from contextlib import ExitStack
+from concurrent.futures import ThreadPoolExecutor
+from kaldi_rust.codeswitch import HmmCache, alignment_session
+
+# jobs is a list of two (audio_path, tagged_words) pairs.
+cache = HmmCache()
+with ExitStack() as stack:
+    calls = [stack.enter_context(alignment_session(
+        words, {"en": model_path}, g2p_engines={"en": "g2p_en"},
+        cache_spans=False, hmm_cache=cache,
+    )) for _, words in jobs]
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        futures = [workers.submit(align, audio, words, score_candidates=False,
+                                   trim_cmvn=True, acoustic_threads=2)
+                   for align, (audio, words) in zip(calls, jobs)]
+        results = [f.result() for f in futures]
+```
+
 #### Setup in a fresh uv environment
 
 The MFA runtime targets Apple Silicon macOS 26+ and Linux x86_64 with glibc 2.28+ on CPython 3.11–3.13. In a new project directory, install kaldi-rust with `[mfa]` plus whichever G2P extras you need (verified runtime versions: CPython 3.12.12, `espeakng-loader` 0.2.4, `g2pk2` 0.0.3, `epitran` 1.35.3):
