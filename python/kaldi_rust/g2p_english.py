@@ -14,7 +14,7 @@ def _backend():
 def _phones(symbols, word):
     phones = []
     for symbol in symbols:
-        if symbol == ' ' or symbol in {'.', ',', '?', '!', '-', "'"}:
+        if symbol == ' ' or re.fullmatch(r"[.,?!'-]+", symbol):
             continue
         if not re.fullmatch(r'[A-Z]+[012]?', symbol):
             raise ValueError(f'unsupported g2p_en symbol {symbol!r} for {word!r}')
