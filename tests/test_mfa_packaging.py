@@ -34,13 +34,17 @@ class RuntimeMetadataTests(unittest.TestCase):
     def test_release_wheels_have_identical_dependencies(self):
         from email.parser import BytesParser
         from zipfile import ZipFile
-        wheels = list((ROOT / 'dist').glob('kaldi_rust-0.1.0a7-*.whl'))
+        version = tomllib.loads((ROOT / "Cargo.toml").read_text())["package"]["version"].replace("-alpha.", "a")
+        wheels = list((ROOT / 'dist').glob(f'kaldi_rust-{version}-*.whl'))
         self.assertEqual(len(wheels), 5)
         requirements = set()
         for path in wheels:
             with ZipFile(path) as archive:
-                metadata = archive.read('kaldi_rust-0.1.0a7.dist-info/METADATA')
+                metadata = archive.read(f'kaldi_rust-{version}.dist-info/METADATA')
                 fields = BytesParser().parsebytes(metadata)
+                self.assertIn("g2p-english", fields.get_all("Provides-Extra"))
+                self.assertTrue(any("g2p-en" in dep and "g2p-english" in dep for dep in fields.get_all("Requires-Dist")))
+                self.assertIn("kaldi_rust/g2p_english.py", archive.namelist())
                 requirements.add(tuple(sorted(fields.get_all('Requires-Dist'))))
                 self.assertNotIn('montreal_forced_aligner/__init__.py', archive.namelist())
                 self.assertEqual('pynini/__init__.py' in archive.namelist(), 'macosx_26' in path.name)
