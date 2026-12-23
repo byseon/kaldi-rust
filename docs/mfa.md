@@ -169,14 +169,26 @@ With both outer edges fixed, a sweep tested all 30 feasible splits at 10 ms inte
 
 ### Per-language G2P engines
 
-By default, `rust-mfa multilingual` resolves each non-manual token from the tag's MFA dictionary and falls back to MFA G2P (`mfa`) on dictionary misses. It also supports three optional external G2P engines (`espeak-ng`, `g2pk2`, and `epitran`) that can be set globally or per language tag. When an explicit external engine is configured for a tag, **every non-manual token** of that tag uses that engine, even if the word is in a dictionary.
+By default, `rust-mfa multilingual` resolves each non-manual token from the tag's MFA dictionary and falls back to MFA G2P (`mfa`) on dictionary misses. It also supports four optional external G2P engines (`espeak-ng`, `g2pk2`, `epitran`, and `g2p_en`) that can be set globally or per language tag. When an explicit external engine is configured for a tag, **every non-manual token** of that tag uses that engine, even if the word is in a dictionary.
 
 | Engine | Wheel extra | Supported languages / acoustic models | Notes |
 | --- | --- | --- | --- |
 | `mfa` (default) | `[mfa]` | Installed MFA models with a compatible G2P archive | Uses the tag's MFA dictionary first, then MFA G2P on misses. Override the local archive path per tag with `--g2p TAG=PATH`. |
 | `espeak-ng` | `[mfa,g2p-espeak]` | French (`fr` / `french_mfa`), Spanish (`es` / `spanish_mfa`), Korean (`ko` / `korean_mfa`) | Uses `phonemizer` with `espeakng-loader`, which bundles the eSpeak NG engine, shared library, and data files. |
 | `g2pk2` | `[mfa,g2p-korean]` | Korean (`ko` / `korean_mfa`) | Applies Korean phonological rules (such as liaison and nasalization) and maps output to `korean_mfa` phones. Requires `python-mecab-ko` and its MeCab dictionary on a supported OS, plus NLTK `cmudict`. |
+| `g2p_en` | `[mfa,g2p-english]` | English (`en` / `english_us_arpa`) | Produces stressed ARPAbet and supports context-dependent pronunciations. |
 | `epitran` | `[mfa,g2p-epitran]` | Spanish (`es` / `spanish_mfa`, `spa-Latn` only) | Preserves compound IPA symbols (such as `tʃ`, `t̪`, `d̪`). Unsupported language–script combinations fail with an explicit error. |
+
+#### English with g2p_en
+
+Install the English extra from a checkout with this adapter and provision NLTK data before offline use. The upstream `g2p_en` package may try to download missing resources on import.
+
+```sh
+uv pip install '.[mfa,g2p-english]'
+python -m nltk.downloader cmudict averaged_perceptron_tagger averaged_perceptron_tagger_eng
+```
+
+Select `--g2p-engine en=g2p_en` with the `english_us_arpa` acoustic model, or pass `g2p_engines={'en': 'g2p_en'}` to `alignment_session`. No MFA English dictionary is required. Ordinary English words are phonemized together for part-of-speech context. If a span contains numbers or punctuation outside simple contractions, or the backend changes the word count, the adapter phonemizes each input token separately. This keeps expansions such as “21” within a single word interval. Supply explicit pronunciations for tokens without pronounceable English text.
 
 #### Setup in a fresh uv environment
 
@@ -205,7 +217,7 @@ uv run mfa model download dictionary english_us_arpa
 
 #### CLI options and behavior
 
-- `--g2p-engine NAME` sets the default G2P engine (`mfa`, `espeak-ng`, `g2pk2`, or `epitran`) for tags without a tag-specific override.
+- `--g2p-engine NAME` sets the default G2P engine (`mfa`, `espeak-ng`, `g2pk2`, `epitran`, or `g2p_en`) for tags without a tag-specific override.
 - `--g2p-engine TAG=NAME` (repeatable) selects the G2P engine for a specific language tag (for example, `--g2p-engine ko=g2pk2` or `--g2p-engine ko=espeak-ng`). It can be combined with a global default or used alone while leaving other tags on `mfa`.
 - `--g2p-voice TAG=VOICE` selects an engine voice or dialect for a tag (for example, `es=es-419` or `fr=fr-fr` with `espeak-ng`).
 - `--g2p TAG=PATH` remains available to point the default `mfa` engine at a specific local MFA G2P model archive for that tag.
@@ -214,10 +226,10 @@ The same default engine, per-tag override, voice selection, precedence rules, an
 
 - **Precedence:** Explicit per-token pronunciations in JSON input **always win**, taking priority over both dictionaries and any configured G2P engine. For all other (non-manual) tokens:
   - **No explicit external engine (default `mfa`):** Look up the tag's MFA dictionary first, then fall back to MFA G2P on dictionary misses.
-  - **Explicit external engine (`espeak-ng`, `g2pk2`, or `epitran`):** Every non-manual token of that tag uses the selected external engine, even if the word is in a dictionary. Dictionary lookup is bypassed and no dictionary file is needed for that tag (for example, no Spanish dictionary is needed with `espeak-ng` or `epitran`).
+  - **Explicit external engine (`espeak-ng`, `g2pk2`, `epitran`, or `g2p_en`):** Every non-manual token of that tag uses the selected external engine, even if the word is in a dictionary. Dictionary lookup is bypassed and no dictionary file is needed for that tag (for example, no Spanish dictionary is needed with `espeak-ng` or `epitran`).
 - **Span processing and word boundaries:** External engines process contiguous same-tag non-manual text as a sentence/span while preserving input word order and word boundaries for alignment timestamps. Spans break at recording boundaries, language-tag changes, and tokens with explicit manual pronunciations. If span output produces ambiguous or mismatched word boundaries, alignment fails with an explicit error.
 - **Native MFA phone normalization and limits:** External IPA or Hangul outputs are normalized to the target acoustic model's native MFA phone alphabet (such as `french_mfa`, `spanish_mfa`, or `korean_mfa`) so that model can score them. This normalization does not create a universal IPA alphabet and does not erase alternate pronunciations—explicit per-token alternatives (and dictionary variants on default `mfa` tags) remain intact, and symbol mapping does not eliminate speaker pronunciation variation. Selecting an external G2P engine does not by itself solve forced-alignment timing accuracy, which still depends on the acoustic model, speaking variation, acoustic scaling, and cross-language weighting. Unknown engine names, missing optional extras, unsupported language–script combinations, or symbols that cannot be mapped to the target acoustic model's phone inventory fail with an error naming the tag, word, or symbol.
-- **Outputs:** By default, `.TextGrid` output keeps the backward-compatible `words`, `phones`, and `language` tiers unchanged; passing `--ipa` adds a `phones_ipa` tier while preserving those tiers ([Optional IPA display](#optional-ipa-display)). `.json` output records a per-word `pronunciation_source` field with one of the literal values `explicit`, `dictionary`, `mfa`, `espeak-ng`, `g2pk2`, or `epitran`, and adds IPA fields only when `--ipa` is passed.
+- **Outputs:** By default, `.TextGrid` output keeps the backward-compatible `words`, `phones`, and `language` tiers unchanged; passing `--ipa` adds a `phones_ipa` tier while preserving those tiers ([Optional IPA display](#optional-ipa-display)). `.json` output records a per-word `pronunciation_source` field with one of the literal values `explicit`, `dictionary`, `mfa`, `espeak-ng`, `g2pk2`, `epitran`, or `g2p_en`, and adds IPA fields only when `--ipa` is passed.
 
 #### Examples
 
