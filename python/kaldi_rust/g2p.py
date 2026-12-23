@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+from threading import Lock
 
 
 # Model keys can name a language, dialect, or a particular acoustic inventory.
@@ -14,6 +15,7 @@ LANG = r'[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*'
 DEFAULT_ENGINE = 'mfa'
 EXTERNAL_ENGINES = ('espeak-ng', 'g2pk2', 'epitran', 'g2p_en')
 VALID_ENGINES = (DEFAULT_ENGINE, *EXTERNAL_ENGINES)
+_ENGINE_LOCKS = {engine: Lock() for engine in EXTERNAL_ENGINES}
 PRONUNCIATION_SOURCES = ('explicit', 'dictionary', *VALID_ENGINES)
 DICTIONARY_IDS = {'mandarin_mfa': 'mandarin_china_mfa'}
 
@@ -254,7 +256,10 @@ def predict_span_phones(engine, lang, ordered_words, *, voice=None):
         return []
     adapter = load_adapter(engine)
     try:
-        predictions = adapter.predict_span(lang, words, voice=voice)
+        # Adapters cache backend instances and may lazily initialize resources.
+        # Only phonemization uses this lock, never acoustic scoring or search.
+        with _ENGINE_LOCKS[engine]:
+            predictions = adapter.predict_span(lang, words, voice=voice)
     except ModuleNotFoundError as exc:
         extra = ENGINE_EXTRAS.get(engine)
         hint = f'; install with `kaldi-rust[{extra}]`' if extra else ''

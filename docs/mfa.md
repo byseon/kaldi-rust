@@ -190,6 +190,50 @@ python -m nltk.downloader cmudict averaged_perceptron_tagger averaged_perceptron
 
 Select `--g2p-engine en=g2p_en` with the `english_us_arpa` acoustic model, or pass `g2p_engines={'en': 'g2p_en'}` to `alignment_session`. No MFA English dictionary is required. The adapter phonemizes each contiguous English span in one call for part-of-speech context. It groups expanded forms such as “21” back into one source word interval and fails if boundaries cannot be reconciled. Homograph accuracy depends on the backend and its POS tagger. Supply explicit pronunciations for tokens without pronounceable English text.
 
+For monolingual timestamps, pass `acoustic_threads=4` and `score_candidates=False`
+to `align_words` or to the callable returned by `alignment_session`. This keeps
+frame scores inside Rust and uses exact Viterbi search. The worker count includes
+the caller and accepts integers from 1 through 32. Start with one worker per
+available CPU divided by concurrent alignments. Leave `acoustic_threads` unset
+for mixed languages, frame bias, quiet-pause weighting or pronunciation scoring.
+The original path remains the default.
+
+#### Serving multiple recordings with one model
+
+Create one `Aligner` per worker at startup. Calls to `align` can overlap on
+that same instance. The language, acoustic model and pronunciation source
+are set by the caller. This example uses English.
+
+```python
+from kaldi_rust import Aligner
+
+aligner = Aligner(
+    model_path, language="en", g2p_engine="g2p_en", trim_cmvn=True,
+    max_concurrency=2, acoustic_threads=2,
+)
+# For each request, pass a WAV path or mono 16 kHz PCM16 or normalized float samples.
+result = aligner.align(audio, ["I", "have", "read"])
+# At worker shutdown, or use a context manager.
+aligner.close()
+```
+
+For dictionary mode, pass `language="fr", dictionary=path` with the matching
+acoustic model. The dictionary is read once. For unknown words, supply token
+objects such as `{"word": "name", "pronunciations": ["..."]}` with valid model
+phones. External engines accept an optional `g2p_voice` when supported.
+Use `align_words` for mixed languages or candidate scores.
+
+Each call owns its features, pronunciation spans, graph, scores and traceback.
+The native HMM is shared. Cached phonemizers are guarded per engine. Extra
+callers wait when `max_concurrency` recordings are active. `close()` rejects
+new and waiting calls and waits for active work before releasing resources.
+Size the concurrency and acoustic thread limits together. Longer recordings
+increase per-request memory even with shared weights.
+
+The lower-level `alignment_session` also accepts `cache_spans=False` to avoid
+retaining sentences, and an optional caller-owned `HmmCache` to share frozen
+weights across sessions. A single `Aligner` handles both choices internally.
+
 #### Setup in a fresh uv environment
 
 The MFA runtime targets Apple Silicon macOS 26+ and Linux x86_64 with glibc 2.28+ on CPython 3.11–3.13. In a new project directory, install kaldi-rust with `[mfa]` plus whichever G2P extras you need (verified runtime versions: CPython 3.12.12, `espeakng-loader` 0.2.4, `g2pk2` 0.0.3, `epitran` 1.35.3):

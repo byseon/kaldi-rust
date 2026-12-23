@@ -12,12 +12,14 @@ from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
+from hashlib import sha256
 from itertools import groupby, product
 import json
 import math
 from pathlib import Path
 from typing import NamedTuple
 import tempfile
+from threading import Lock
 
 from . import _native
 from .g2p import (
@@ -75,7 +77,7 @@ def _dictionary(path, wanted):
         for line in stream:
             fields = line.strip().split('\t')
             word = fields[0].lower()
-            if word not in wanted:
+            if not word or (wanted is not None and word not in wanted):
                 continue
             if len(fields) not in (2, 3, 6):
                 raise ValueError(f'{path}: expected an MFA tab-delimited entry for {word!r}')
@@ -111,8 +113,27 @@ def _validate(words):
 _UNRESOLVED_PHONE_MODEL = object()
 
 
+class HmmCache:
+    """Share immutable native acoustic models across a fixed pool of sessions.
+
+    The caller owns the cache. Drop it after opening all sessions to release
+    its references. No archive, transcript or decoder scratch data is cached.
+    """
+
+    def __init__(self):
+        self._lock = Lock()
+        self._models = {}
+
+    def _load(self, tree, model):
+        key = (sha256(tree).digest(), sha256(model).digest())
+        with self._lock:
+            if key not in self._models:
+                self._models[key] = _native._PronunciationHmm(tree, model)
+            return self._models[key]
+
+
 class LanguageModel:
-    def __init__(self, path, root):
+    def __init__(self, path, root, *, hmm_cache=None):
         from montreal_forced_aligner.models import AcousticModel
 
         self.path = Path(path)
@@ -123,8 +144,8 @@ class LanguageModel:
         table = (self.archive.directory / 'phones.txt').read_text(encoding='utf8')
         self.symbols = {name: int(idx) for name, idx in (line.split() for line in table.splitlines() if line)}
         self._phone_model = _UNRESOLVED_PHONE_MODEL
-        self.hmm = _native._PronunciationHmm(self.archive.tree_path.read_bytes(),
-                                             self.archive.alignment_model_path.read_bytes())
+        load = _native._PronunciationHmm if hmm_cache is None else hmm_cache._load
+        self.hmm = load(self.archive.tree_path.read_bytes(), self.archive.alignment_model_path.read_bytes())
 
     def resolve_phone_model(self):
         cached = getattr(self, '_phone_model', _UNRESOLVED_PHONE_MODEL)
@@ -284,7 +305,7 @@ def _cmvn_wave(wave):
     return wave[start:stop]
 
 
-def _acoustics(segment, graph, banks, *, retain_features, trim_cmvn=False):
+def _acoustics(segment, graph, banks, *, retain_features, trim_cmvn=False, features_only=False):
     import numpy as np
     from kalpy.utterance import Utterance
 
@@ -365,6 +386,8 @@ def _acoustics(segment, graph, banks, *, retain_features, trim_cmvn=False):
         native_count = len(feats)
         if native_count <= 0:
             raise ValueError('models must produce nonempty features on the same frame grid')
+        if features_only:
+            return None, step_seconds, {lang: feats}
         if homogeneous or lang not in windows:
             if canonical_count is None:
                 canonical_count = native_count
@@ -667,8 +690,12 @@ def _resolve_recording_variants(words, banks, entries, entry_sources, g2p_config
 
 @contextmanager
 def alignment_session(words, models, dictionaries=None, *, generate_oovs=_DEFAULT_G2P,
-                      g2p_engine=None, g2p_engines=None, g2p_voices=None, g2p_models=None):
-    """Keep models and needed lexicon entries open for the supplied vocabulary."""
+                      g2p_engine=None, g2p_engines=None, g2p_voices=None, g2p_models=None,
+                      cache_spans=True, hmm_cache=None):
+    """Keep models open. Disable cache_spans for unrelated requests in long-lived services.
+
+    Pass the same HmmCache to separate sessions to reuse frozen native weights.
+    """
     _validate(words)
     languages = sorted({w['lang'] for w in words})
     missing = sorted(set(languages) - models.keys())
@@ -711,7 +738,7 @@ def alignment_session(words, models, dictionaries=None, *, generate_oovs=_DEFAUL
 
     model_paths = {lang: Path(models[lang]) for lang in languages}
     model_keys = {lang: path.resolve() for lang, path in model_paths.items()}
-    span_cache = {}
+    span_cache = {} if cache_spans else None
     phone_model_cache = {}
     with tempfile.TemporaryDirectory() as staging:
         loaded = {}
@@ -720,7 +747,8 @@ def alignment_session(words, models, dictionaries=None, *, generate_oovs=_DEFAUL
             path = model_paths[lang]
             key = model_keys[lang]
             if key not in loaded:
-                loaded[key] = LanguageModel(path, Path(staging) / str(len(loaded)))
+                options = {} if hmm_cache is None else {'hmm_cache': hmm_cache}
+                loaded[key] = LanguageModel(path, Path(staging) / str(len(loaded)), **options)
             banks[lang] = loaded[key]
         yield partial(_align_recording, language_models=banks, entries=entries,
                       entry_sources=entry_sources, g2p_config=config,
@@ -731,11 +759,15 @@ def alignment_session(words, models, dictionaries=None, *, generate_oovs=_DEFAUL
 def align_words(audio, words, models, dictionaries=None, *, acoustic_scale=0.1, en_frame_bias=0.0,
                 score_candidates=True, candidate_weighting='uniform', g2p_engine=None,
                 g2p_engines=None, g2p_voices=None, g2p_models=None, generate_oovs=_DEFAULT_G2P,
-                include_ipa=False, detect_quiet_pauses=False, trim_cmvn=False):
+                include_ipa=False, detect_quiet_pauses=False, trim_cmvn=False, acoustic_threads=None):
     """Align tagged words using language-keyed MFA archives, optionally scoring candidates.
 
     With ``trim_cmvn=True``, quiet edges are excluded from normalization
     statistics only. The decoder retains the original recording timeline.
+
+    Set ``acoustic_threads`` to 1–32 for monolingual timing only. The
+    native path retains exact search and requires candidate scoring, frame
+    bias and quiet-pause weighting to be off. None keeps the general path.
 
     When ``score_candidates=True``, each aligned word and aligned phone receives
     fixed-interval candidate scores over its supplied competitor set (declared or
@@ -756,6 +788,8 @@ def align_words(audio, words, models, dictionaries=None, *, acoustic_scale=0.1, 
             kwargs['candidate_weighting'] = candidate_weighting
         if include_ipa:
             kwargs['include_ipa'] = True
+        if acoustic_threads is not None:
+            kwargs['acoustic_threads'] = acoustic_threads
         if trim_cmvn:
             kwargs['trim_cmvn'] = True
         if detect_quiet_pauses:
@@ -898,7 +932,7 @@ def _align_recording(audio, words, *, language_models, entries, entry_sources=No
                      g2p_config=None, model_paths=None, model_keys=None, span_cache=None,
                      phone_model_cache=None, acoustic_scale=0.1, en_frame_bias=0.0,
                      score_candidates=True, candidate_weighting='uniform',
-                     include_ipa=False, detect_quiet_pauses=False, trim_cmvn=False):
+                     include_ipa=False, detect_quiet_pauses=False, trim_cmvn=False, acoustic_threads=None):
     if not math.isfinite(acoustic_scale) or acoustic_scale <= 0 or not math.isfinite(en_frame_bias):
         raise ValueError('expected a positive finite acoustic scale and finite English frame bias')
     candidate_weighting = _validate_candidate_weighting(candidate_weighting)
@@ -907,25 +941,38 @@ def _align_recording(audio, words, *, language_models, entries, entry_sources=No
     if missing:
         raise ValueError('no acoustic model configured for language: ' + ', '.join(missing))
     banks = {lang: language_models[lang] for lang in sorted({w['lang'] for w in words})}
+    if acoustic_threads is not None:
+        if type(acoustic_threads) is not int or not 1 <= acoustic_threads <= 32:
+            raise ValueError('acoustic_threads must be an integer from 1 to 32')
+        if len(banks) != 1 or score_candidates or en_frame_bias or detect_quiet_pauses:
+            raise ValueError('acoustic_threads requires monolingual timing without candidate scoring or score adjustments')
     variants, sources = _resolve_recording_variants(
         words, banks, entries, entry_sources or {}, g2p_config or G2PConfig(),
         model_paths or {}, model_keys or {}, span_cache if span_cache is not None else {},
     )
     from kalpy.data import Segment
-    segment = Segment(Path(audio))
+    segment = audio if isinstance(audio, Segment) else Segment(Path(audio))
 
     silence_prons = {l: bank.candidate((bank.silence,), 1.0, silence=True) for l, bank in banks.items()}
     graph = JointGraph(words, variants, silence_prons, banks)
 
     options = {'trim_cmvn': True} if trim_cmvn else {}
-    raw, frame_shift, features = _acoustics(segment, graph, banks, retain_features=score_candidates, **options)
-    joint = _viterbi_scores(raw, graph.columns, banks, en_frame_bias=en_frame_bias)
-    if detect_quiet_pauses:
-        joint = _quiet_pause_scores(joint, segment.wave, frame_shift, graph,
-                                    acoustic_scale=acoustic_scale)
     fst = '\n'.join(graph.lines)
-    path, total = _native.viterbi_align(fst, graph.pdf_columns, joint.tolist(),
-                                       acoustic_scale=acoustic_scale, beam=math.inf)
+    if acoustic_threads is not None:
+        lang, bank = next(iter(banks.items()))
+        _, frame_shift, features = _acoustics(segment, graph, banks, retain_features=False,
+                                              features_only=True, **options)
+        # JointGraph assigns columns in insertion order. Preserve this mapping.
+        path, total = bank.hmm.align_frames(features[lang].tolist(), [pdf for _, pdf in graph.columns],
+                                            fst, graph.pdf_columns, acoustic_scale, acoustic_threads)
+    else:
+        raw, frame_shift, features = _acoustics(segment, graph, banks, retain_features=score_candidates, **options)
+        joint = _viterbi_scores(raw, graph.columns, banks, en_frame_bias=en_frame_bias)
+        if detect_quiet_pauses:
+            joint = _quiet_pause_scores(joint, segment.wave, frame_shift, graph,
+                                        acoustic_scale=acoustic_scale)
+        path, total = _native.viterbi_align(fst, graph.pdf_columns, joint.tolist(),
+                                           acoustic_scale=acoustic_scale, beam=math.inf)
     duration = float(segment.end)
 
     def interval(start, end):

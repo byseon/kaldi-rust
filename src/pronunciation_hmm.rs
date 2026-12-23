@@ -134,4 +134,92 @@ impl PronunciationHmm {
                 .collect()
         })
     }
+
+    // The monolingual timing path needs only the winning states. Keep the
+    // frame-by-pdf matrix in Rust rather than round-tripping Python floats.
+    #[allow(clippy::too_many_arguments)]
+    fn align_frames(
+        &self,
+        py: Python<'_>,
+        features: Vec<Vec<f64>>,
+        pdf_ids: Vec<usize>,
+        fst: String,
+        transitions: Vec<usize>,
+        scale: f64,
+        threads: usize,
+    ) -> PyResult<(Vec<usize>, f64)> {
+        py.detach(|| {
+            if !(1..=32).contains(&threads)
+                || features.is_empty()
+                || !scale.is_finite()
+                || scale <= 0.0
+            {
+                return Err(PyValueError::new_err(
+                    "invalid thread count, features or acoustic scale",
+                ));
+            }
+            if transitions.iter().any(|&p| p >= pdf_ids.len()) {
+                return Err(PyValueError::new_err("invalid acoustic column"));
+            }
+            let states =
+                crate::viterbi::graph(&fst, &transitions, None).map_err(PyValueError::new_err)?;
+            let pdfs = pdf_ids
+                .iter()
+                .map(|&id| {
+                    self.pdfs
+                        .get(id)
+                        .ok_or_else(|| PyValueError::new_err("invalid acoustic pdf"))
+                })
+                .collect::<PyResult<Vec<_>>>()?;
+            let mut rows = vec![Vec::new(); features.len()];
+            let chunk = features.len().div_ceil(threads).max(64);
+            std::thread::scope(|scope| -> PyResult<()> {
+                let mut blocks = features.chunks(chunk).zip(rows.chunks_mut(chunk));
+                let (first, out) = blocks.next().unwrap();
+                let mut handles = Vec::new();
+                let pdfs = &pdfs;
+                for (block, dst) in blocks {
+                    handles.push(
+                        std::thread::Builder::new()
+                            .spawn_scoped(scope, move || score_block(block, pdfs, dst))?,
+                    );
+                }
+                let first_result = score_block(first, pdfs, out);
+                for handle in handles {
+                    handle.join().map_err(|_| {
+                        pyo3::exceptions::PyRuntimeError::new_err("acoustic worker panicked")
+                    })??;
+                }
+                first_result
+            })?;
+            let (path, _, score) =
+                crate::viterbi::search(&states, 0, &rows, scale, f64::INFINITY, 0)
+                    .map_err(PyValueError::new_err)?
+                    .ok_or_else(|| {
+                        PyValueError::new_err("no final path for this utterance within the beam")
+                    })?;
+            Ok((path, score))
+        })
+    }
+}
+
+// Reuse Gaussian parameters across a small tile of frames. Each worker owns
+// its output rows and scratch buffers, preserving each frame's reduction order.
+fn score_block(features: &[Vec<f64>], pdfs: &[&DiagGmm], out: &mut [Vec<f64>]) -> PyResult<()> {
+    let mut frames: Vec<_> = (0..32).map(|_| DecoderFrame::default()).collect();
+    let mut scratch = Vec::new();
+    for (chunk, rows) in features.chunks(32).zip(out.chunks_mut(32)) {
+        for (frame, input) in frames.iter_mut().zip(chunk) {
+            frame.set(input)?;
+        }
+        for row in rows.iter_mut() {
+            row.reserve(pdfs.len());
+        }
+        for pdf in pdfs {
+            for (frame, row) in frames.iter().zip(rows.iter_mut()) {
+                row.push(f64::from(pdf.decoder_score(frame, &mut scratch, -1.)?));
+            }
+        }
+    }
+    Ok(())
 }

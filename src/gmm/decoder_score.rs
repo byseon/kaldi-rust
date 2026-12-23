@@ -64,6 +64,7 @@ impl NaturalGaussian {
 // reference arm64 OpenBLAS SGEMV transpose kernel. Row-major no-transpose
 // CBLAS dispatches to this kernel. Keep its reduction order explicit in Rust
 // so the result also has deterministic rounding away from that BLAS build.
+#[inline(always)]
 fn dot(x: &[f32], y: &[f32]) -> f32 {
     let mut lanes = [0f32; 16];
     let blocks = x.len() / 32 * 32;
@@ -97,6 +98,49 @@ fn dot(x: &[f32], y: &[f32]) -> f32 {
     sum
 }
 
+// Dispatch once per mixture. In a portable x86-64 wheel, scalar mul_add
+// otherwise calls a helper for every lane of both dot products.
+fn component_scores(
+    gaussian: &[NaturalGaussian],
+    frame: &DecoderFrame,
+    scores: &mut Vec<f32>,
+) -> f32 {
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        // SAFETY: both features required by the specialized function were detected above.
+        return unsafe { component_scores_fma(gaussian, frame, scores) };
+    }
+    component_scores_impl(gaussian, frame, scores)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn component_scores_fma(
+    gaussian: &[NaturalGaussian],
+    frame: &DecoderFrame,
+    scores: &mut Vec<f32>,
+) -> f32 {
+    component_scores_impl(gaussian, frame, scores)
+}
+
+// Inline into both targets so LLVM can fuse the same operations without
+// changing the reduction order or enabling fast math.
+#[inline(always)]
+fn component_scores_impl(
+    gaussian: &[NaturalGaussian],
+    frame: &DecoderFrame,
+    scores: &mut Vec<f32>,
+) -> f32 {
+    let mut best = f32::NEG_INFINITY;
+    for g in gaussian {
+        let mean_term = g.constant + dot(&g.linear, &frame.values);
+        let score = (-0.5f32).mul_add(dot(&g.precision, &frame.squares), mean_term);
+        best = best.max(score);
+        scores.push(score);
+    }
+    best
+}
+
 impl DiagGmm {
     pub(crate) fn decoder_score(
         &self,
@@ -114,13 +158,7 @@ impl DiagGmm {
                 .collect()
         });
         scores.clear();
-        let mut best = f32::NEG_INFINITY;
-        for g in gaussian {
-            let mean_term = g.constant + dot(&g.linear, &frame.values);
-            let score = (-0.5f32).mul_add(dot(&g.precision, &frame.squares), mean_term);
-            best = best.max(score);
-            scores.push(score);
-        }
+        let best = component_scores(gaussian, frame, scores);
         let mut cutoff = best + f32::EPSILON.ln();
         if prune > 0. {
             cutoff = cutoff.max(best - prune);
@@ -135,5 +173,43 @@ impl DiagGmm {
             return Err(PyValueError::new_err("invalid decoder log likelihood"));
         }
         Ok(score)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dispatched_scores_match_portable_bits() {
+        let mut seed = 42u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed as f32 / 2147483648.0) - 1.0
+        };
+        // Exercise the English model's 40 dimensions and each block/tail case.
+        for dim in 1..=97 {
+            let values: Vec<_> = (0..dim).map(|_| next()).collect();
+            let frame = DecoderFrame {
+                squares: values.iter().map(|x| x * x).collect(),
+                values,
+            };
+            let gaussian: Vec<_> = (0..17)
+                .map(|_| NaturalGaussian {
+                    linear: (0..dim).map(|_| next()).collect(),
+                    precision: (0..dim).map(|_| next().abs()).collect(),
+                    constant: next(),
+                })
+                .collect();
+            let mut expected = Vec::new();
+            let mut actual = Vec::new();
+            let best = component_scores_impl(&gaussian, &frame, &mut expected);
+            let dispatched = component_scores(&gaussian, &frame, &mut actual);
+            assert_eq!(best.to_bits(), dispatched.to_bits(), "dimension {dim}");
+            assert_eq!(expected.len(), actual.len());
+            for (a, b) in expected.iter().zip(&actual) {
+                assert_eq!(a.to_bits(), b.to_bits(), "dimension {dim}");
+            }
+        }
     }
 }
