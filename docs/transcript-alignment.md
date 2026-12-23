@@ -31,7 +31,7 @@ Install the [MFA extra](mfa.md#runtime) with Korean G2P on Apple Silicon macOS 2
 ```sh
 uv init --bare --python '>=3.11,<3.14' align-demo
 cd align-demo
-uv add 'kaldi-rust[mfa,g2p-korean]==0.1.0a7'
+uv add 'kaldi-rust[mfa,g2p-korean]==0.1.0a8'
 uv run kaldi-rust-align-transcripts ../recordings.jsonl results \
   --model "en=$EN_MODEL" --dict "en=$EN_DICT" \
   --model "ko=$KO_MODEL" --dict "ko=$KO_DICT"
