@@ -65,3 +65,19 @@ class EnglishTests(unittest.TestCase):
                  {'lang': 'en', 'word': 'three'}]
         self.assertEqual(list(g2p.contiguous_external_spans(words, config)),
                          [('en', 0, 1, ['one']), ('en', 2, 3, ['three'])])
+
+    def test_variants_preserve_span_order_and_deduplicate(self):
+        predict = Mock(return_value=['R', 'EH1', 'D', ' ', 'IH1', 'T', ' ', 'R', 'IY1', 'D'])
+        past, present = ('R', 'EH1', 'D'), ('R', 'IY1', 'D')
+        predict.homograph2features = {'read': (list(present), list(past), 'VBD')}
+        with patch.object(g2p_english, '_backend', return_value=predict):
+            choices = g2p.predict_span_variants('g2p_en_variants', 'en', ['Read', 'it', 'read'])
+        predict.assert_called_once_with('Read it read')
+        self.assertEqual(choices, [(past, present), (('IH1', 'T'),), (present, past)])
+
+    def test_plain_g2p_en_keeps_one_prediction(self):
+        predict = Mock(return_value=['R', 'EH1', 'D'])
+        predict.homograph2features = {'read': (['R', 'IY1', 'D'], ['R', 'EH1', 'D'], 'VBD')}
+        with patch.object(g2p_english, '_backend', return_value=predict):
+            self.assertEqual(g2p.predict_span_variants('g2p_en', 'en', ['read']),
+                             [(('R', 'EH1', 'D'),)])

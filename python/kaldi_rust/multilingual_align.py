@@ -352,7 +352,7 @@ def main(argv=None):
                         help='override the installed MFA G2P model for missing words in this tag')
     parser.add_argument('--g2p-engine', action='append', default=[], metavar='ENGINE|LANG=ENGINE[,...]',
                         help='G2P engine globally (NAME), per tag (LANG=NAME), or comma-separated list '
-                             '(repeatable; e.g. fr=espeak-ng,es=epitran,ko=g2pk2): mfa, espeak-ng, g2pk2, epitran, g2p_en')
+                             '(repeatable; e.g. fr=espeak-ng,es=epitran,ko=g2pk2): mfa, espeak-ng, g2pk2, epitran, g2p_en, g2p_en_variants')
     parser.add_argument('--g2p-voice', action='append', default=[], metavar='LANG=VOICE',
                         help='override the external G2P voice or language/script code for this tag')
     parser.add_argument('--ipa', action='store_true',

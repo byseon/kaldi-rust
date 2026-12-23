@@ -279,6 +279,40 @@ class ExternalG2PPolicyTest(unittest.TestCase):
             for word in result['words']
         ]
 
+    def test_english_variants_decode_each_recording_independently(self):
+        from kaldi_rust import codeswitch
+
+        class Scores(list):
+            def tolist(self):
+                return list(self)
+
+        def acoustics(segment, graph, banks, *, retain_features):
+            segment.end = 0.1
+            row = [-100.0] * len(graph.columns)
+            for label, column in zip(graph.labels, graph.pdf_columns):
+                if label.phone == target:
+                    row[column] = 0.0
+            return Scores([row] * 10), 0.01, {}
+
+        words = [dict(lang='en', word='read')]
+        with patch('kaldi_rust.g2p_english._backend') as backend, \
+                patch.object(codeswitch, '_acoustics', acoustics), \
+                codeswitch.alignment_session(
+                    words, {'en': self._model}, g2p_engines={'en': 'g2p_en_variants'}
+                ) as align:
+            predict = backend.return_value
+            predict.return_value = ['AA']
+            predict.homograph2features = {'read': (['AA'], ['B'], 'VBD')}
+            for target in ('B', 'AA', 'B'):
+                result = align(self._wav, words, score_candidates=False)
+                self.assertEqual(self._word_phones(result), [('en', 'read', [target])])
+                self.assertEqual(result['words'][0]['pronunciation_source'], 'g2p_en_variants')
+            forced = [dict(lang='en', word='read', pronunciations=['AA'])]
+            result = align(self._wav, forced, score_candidates=False)
+            self.assertEqual(self._word_phones(result), [('en', 'read', ['AA'])])
+            self.assertEqual(result['words'][0]['pronunciation_source'], 'explicit')
+            predict.assert_called_once_with('read')
+
     def test_external_engine_phonemizes_contiguous_span_jointly_and_overrides_known_words(self):
         calls = []
 

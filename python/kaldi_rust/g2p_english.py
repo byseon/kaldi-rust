@@ -65,3 +65,18 @@ def predict_span(lang, ordered_words, *, voice=None):
             'g2p_en needs NLTK data. Run python -m nltk.downloader cmudict '
             'averaged_perceptron_tagger averaged_perceptron_tagger_eng'
         ) from exc
+
+
+def homograph_variants(words, predictions):
+    """Keep the span prediction first and only expand known g2p_en homographs."""
+    homographs = _backend().homograph2features
+    variants = []
+    for word, primary in zip(words, predictions, strict=True):
+        entry = homographs.get(word.lower().strip(".,?!"))
+        if entry is None:
+            variants.append((primary,))
+            continue
+        first, second, _pos = entry
+        choices = (primary, _phones(first, word), _phones(second, word))
+        variants.append(tuple(dict.fromkeys(choices)))
+    return variants
