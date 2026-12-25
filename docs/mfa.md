@@ -200,6 +200,9 @@ The original path remains the default.
 
 #### Serving multiple recordings with one model
 
+See the [deployment guide](deployment.md) for queueing and worker sizing and
+the [benchmark](performance.md) for memory use by recording length.
+
 Create one `Aligner` per worker at startup. Calls to `align` can overlap on
 that same instance. The language, acoustic model and pronunciation source
 are set by the caller. This example uses English.

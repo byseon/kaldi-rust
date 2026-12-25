@@ -2,6 +2,13 @@ name: Publish kaldi-rust to PyPI
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['dist/SHA256SUMS']
+
+concurrency:
+  group: publish-kaldi-rust
+  cancel-in-progress: false
 
 permissions: {}
 
@@ -21,6 +28,7 @@ jobs:
           persist-credentials: false
       - name: Select the verified release files
         run: |
+          python3 tools/release.py check
           cd dist
           sha256sum --check SHA256SUMS
           mkdir ../publish
@@ -69,15 +77,31 @@ jobs:
           python -m pip install uv
           uv venv --python 3.12
           source .venv/bin/activate
-          version=$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"].replace("-alpha.", "a"))')
+          version=$(python tools/release.py version)
           for delay in 0 5 15 30 60; do
             sleep "$delay"
             if uv --no-cache pip install --index-url https://pypi.org/simple --only-binary :all: "kaldi-rust[mfa]==$version"; then
               break
             fi
           done
+          python tools/release.py verify-public
           python -c 'import sys; from importlib.metadata import version; from kaldi_rust import ChainTdnn; assert version("kaldi-rust") == sys.argv[1]' "$version"
           test "$(mfa version)" = 3.4.4
           rust-mfa align --help
           rust-mfa multilingual --help
           python -m unittest discover -s tests -p test_chain_recipe.py
+
+  github-release:
+    needs: verify-linux-install
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Publish the changelog entry at the verified commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash tools/github_release.sh
