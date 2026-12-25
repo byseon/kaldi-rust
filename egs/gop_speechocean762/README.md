@@ -20,7 +20,7 @@ For linear probabilities add `--log-applied=false`. The first output contains th
 
 ## Compare with human ratings
 
-Use [SpeechOcean762](https://www.openslr.org/101/), both archives from the [Kaldi M13 release](https://kaldi-asr.org/models/m13), and the MFA `english_us_arpa` acoustic model. For the reference arm build the CPU Kaldi binaries at revision `e02e35f0254bb033fab73d1df99fc34123e31d56`. The runner calls them by their full paths. The Rust executable comes from the uv environment. In a [supported environment](../../docs/mfa.md#runtime), install `uv pip install 'kaldi-rust[mfa]==0.1.0a9' scipy` and run the script from the checkout with the environment active.
+Use [SpeechOcean762](https://www.openslr.org/101/), both archives from the [Kaldi M13 release](https://kaldi-asr.org/models/m13), and the MFA `english_us_arpa` acoustic model. For the reference arm build the CPU Kaldi binaries at revision `e02e35f0254bb033fab73d1df99fc34123e31d56`. The runner calls them by their full paths. The Rust executable comes from the uv environment. In a [supported environment](../../docs/mfa.md#runtime), install `uv pip install 'kaldi-rust[mfa]==0.1.0a10' scipy` and run the script from the checkout with the environment active.
 
 ```sh
 JOBS=8 bash egs/gop_speechocean762/run.sh \
