@@ -1,6 +1,6 @@
 # Release wheels
 
-For 0.1.0a9 install `uv pip install --find-links ./dist 'kaldi-rust[mfa]==0.1.0a9'` from the repository root.
+For 0.1.0a10 install `uv pip install --find-links ./dist 'kaldi-rust[mfa]==0.1.0a10'` from the repository root.
 The two core wheels use CPython 3.10+ ABI3. The extra installs official MFA for CPython 3.11–3.13 on
 Apple Silicon macOS 26+ or Linux x86_64 with glibc 2.28+. [Runtime details](../docs/mfa.md)
 

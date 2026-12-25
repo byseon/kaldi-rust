@@ -19,7 +19,7 @@ examples so project synchronization does not replace the installed wheel.
 ```sh
 uv venv --python 3.11 .venv
 source .venv/bin/activate
-uv pip install --only-binary :all: --find-links ./dist 'kaldi-rust[mfa]==0.1.0a9'
+uv pip install --only-binary :all: --find-links ./dist 'kaldi-rust[mfa]==0.1.0a10'
 mfa version
 rust-mfa --version
 rust-mfa align ./corpus english.dict english_us_arpa.zip ./grids
@@ -184,7 +184,7 @@ By default, `rust-mfa multilingual` resolves each non-manual token from the tag'
 Install the English extra and provision NLTK data before offline use. The upstream `g2p_en` package may try to download missing resources on import.
 
 ```sh
-uv pip install 'kaldi-rust[mfa,g2p-english]==0.1.0a9'
+uv pip install 'kaldi-rust[mfa,g2p-english]==0.1.0a10'
 python -m nltk.downloader cmudict averaged_perceptron_tagger averaged_perceptron_tagger_eng
 ```
 
@@ -240,7 +240,7 @@ The MFA runtime targets Apple Silicon macOS 26+ and Linux x86_64 with glibc 2.28
 
 ```sh
 uv init --python '>=3.11,<3.14'
-uv add 'kaldi-rust[mfa,g2p-espeak,g2p-korean,g2p-epitran]==0.1.0a9'
+uv add 'kaldi-rust[mfa,g2p-espeak,g2p-korean,g2p-epitran]==0.1.0a10'
 ```
 
 You can also install only the extra you need alongside `mfa` (for example `[mfa,g2p-espeak]`, `[mfa,g2p-korean]`, or `[mfa,g2p-epitran]`). When using `g2pk2`, download NLTK's `cmudict` corpus once before running offline:
