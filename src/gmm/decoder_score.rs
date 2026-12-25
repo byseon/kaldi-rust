@@ -10,7 +10,7 @@ pub(crate) struct DecoderFrame {
 }
 
 impl DecoderFrame {
-    pub(crate) fn set(&mut self, values: &[f64]) -> PyResult<()> {
+    pub(crate) fn set<T: Copy + Into<f64>>(&mut self, values: &[T]) -> PyResult<()> {
         self.values.clear();
         self.squares.clear();
         // Kaldi calls VectorBase<float>::Pow with a run-time exponent. Darwin
@@ -18,7 +18,7 @@ impl DecoderFrame {
         // library operation instead of letting LLVM fold a literal exponent.
         let power = std::hint::black_box(2.0_f32);
         for &value in values {
-            let x = value as f32;
+            let x = value.into() as f32;
             if !x.is_finite() {
                 return Err(PyValueError::new_err("expected finite float32 features"));
             }
@@ -66,6 +66,24 @@ impl NaturalGaussian {
 // so the result also has deterministic rounding away from that BLAS build.
 #[inline(always)]
 fn dot(x: &[f32], y: &[f32]) -> f32 {
+    // One full block and one tail, with the same FMA and reduction order
+    // as the generic loop. Fixed bounds let LLVM unroll common LDA models.
+    if x.len() == 40 && y.len() == 40 {
+        let mut lanes = [0f32; 16];
+        for i in 0..16 {
+            lanes[i] = x[i + 16].mul_add(y[i + 16], x[i].mul_add(y[i], 0.0));
+        }
+        let mut partial = [0f32; 8];
+        for i in 0..8 {
+            partial[i] = x[i + 32].mul_add(y[i + 32], lanes[i] + lanes[i + 8]);
+        }
+        return reduce(partial);
+    }
+    dot_generic(x, y)
+}
+
+#[inline(always)]
+fn dot_generic(x: &[f32], y: &[f32]) -> f32 {
     let mut lanes = [0f32; 16];
     let blocks = x.len() / 32 * 32;
     for (a, b) in x[..blocks]
@@ -89,13 +107,18 @@ fn dot(x: &[f32], y: &[f32]) -> f32 {
             partial[i] = a[i].mul_add(b[i], partial[i]);
         }
     }
-    let even = (partial[0] + partial[2]) + (partial[4] + partial[6]);
-    let odd = (partial[1] + partial[3]) + (partial[5] + partial[7]);
-    let mut sum = even + odd;
+    let mut sum = reduce(partial);
     for (&a, &b) in x[tail..].iter().zip(&y[tail..]) {
         sum = a.mul_add(b, sum);
     }
     sum
+}
+
+#[inline(always)]
+fn reduce(partial: [f32; 8]) -> f32 {
+    let even = (partial[0] + partial[2]) + (partial[4] + partial[6]);
+    let odd = (partial[1] + partial[3]) + (partial[5] + partial[7]);
+    even + odd
 }
 
 // Dispatch once per mixture. In a portable x86-64 wheel, scalar mul_add
@@ -201,6 +224,12 @@ mod tests {
                     constant: next(),
                 })
                 .collect();
+            for g in &gaussian {
+                assert_eq!(
+                    dot(&g.linear, &frame.values).to_bits(),
+                    dot_generic(&g.linear, &frame.values).to_bits()
+                );
+            }
             let mut expected = Vec::new();
             let mut actual = Vec::new();
             let best = component_scores_impl(&gaussian, &frame, &mut expected);

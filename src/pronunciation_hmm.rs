@@ -135,13 +135,28 @@ impl PronunciationHmm {
         })
     }
 
-    // The monolingual timing path needs only the winning states. Keep the
-    // frame-by-pdf matrix in Rust rather than round-tripping Python floats.
     #[allow(clippy::too_many_arguments)]
     fn align_frames(
         &self,
         py: Python<'_>,
-        features: Vec<Vec<f64>>,
+        features: Vec<Vec<f32>>,
+        pdf_ids: Vec<usize>,
+        fst: String,
+        transitions: Vec<usize>,
+        scale: f64,
+        threads: usize,
+    ) -> PyResult<(Vec<usize>, f64)> {
+        py.detach(|| self.align_rows(&features, pdf_ids, fst, transitions, scale, threads))
+    }
+
+    // Immutable bytes stay alive for the entire detached call. Neither NumPy
+    // mutations nor non-contiguous strides can affect a running alignment.
+    #[allow(clippy::too_many_arguments)]
+    fn align_buffer(
+        &self,
+        py: Python<'_>,
+        features: &[u8],
+        dim: usize,
         pdf_ids: Vec<usize>,
         fst: String,
         transitions: Vec<usize>,
@@ -149,29 +164,67 @@ impl PronunciationHmm {
         threads: usize,
     ) -> PyResult<(Vec<usize>, f64)> {
         py.detach(|| {
-            if !(1..=32).contains(&threads)
+            if dim == 0
                 || features.is_empty()
-                || !scale.is_finite()
-                || scale <= 0.0
+                || features.len() % 4 != 0
+                || (features.len() / 4) % dim != 0
             {
                 return Err(PyValueError::new_err(
-                    "invalid thread count, features or acoustic scale",
+                    "invalid float32 feature buffer shape",
                 ));
             }
-            if transitions.iter().any(|&p| p >= pdf_ids.len()) {
-                return Err(PyValueError::new_err("invalid acoustic column"));
-            }
-            let states =
-                crate::viterbi::graph(&fst, &transitions, None).map_err(PyValueError::new_err)?;
-            let pdfs = pdf_ids
-                .iter()
-                .map(|&id| {
-                    self.pdfs
-                        .get(id)
-                        .ok_or_else(|| PyValueError::new_err("invalid acoustic pdf"))
-                })
-                .collect::<PyResult<Vec<_>>>()?;
-            let mut rows = vec![Vec::new(); features.len()];
+            // Python bytes generally provide aligned storage, but do not require it.
+            let aligned;
+            let flat: &[f32] = match bytemuck::try_cast_slice(features) {
+                Ok(values) => values,
+                Err(_) => {
+                    aligned = features
+                        .chunks_exact(4)
+                        .map(|v| f32::from_ne_bytes(v.try_into().unwrap()))
+                        .collect::<Vec<_>>();
+                    &aligned
+                }
+            };
+            let rows: Vec<_> = flat.chunks_exact(dim).collect();
+            self.align_rows(&rows, pdf_ids, fst, transitions, scale, threads)
+        })
+    }
+}
+
+impl PronunciationHmm {
+    fn align_rows<R: AsRef<[f32]> + Sync>(
+        &self,
+        features: &[R],
+        pdf_ids: Vec<usize>,
+        fst: String,
+        transitions: Vec<usize>,
+        scale: f64,
+        threads: usize,
+    ) -> PyResult<(Vec<usize>, f64)> {
+        if !(1..=32).contains(&threads) || features.is_empty() || !scale.is_finite() || scale <= 0.0
+        {
+            return Err(PyValueError::new_err(
+                "invalid thread count, features or acoustic scale",
+            ));
+        }
+        if transitions.iter().any(|&p| p >= pdf_ids.len()) {
+            return Err(PyValueError::new_err("invalid acoustic column"));
+        }
+        let states =
+            crate::viterbi::graph(&fst, &transitions, None).map_err(PyValueError::new_err)?;
+        let pdfs = pdf_ids
+            .iter()
+            .map(|&id| {
+                self.pdfs
+                    .get(id)
+                    .ok_or_else(|| PyValueError::new_err("invalid acoustic pdf"))
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        // Preserve the minimum 64 frames per worker without limiting
+        // callers to four threads for longer utterances.
+        let tile = 256.max(64 * threads);
+        crate::viterbi::align_tiles(&states, features.len(), scale, tile, |start, rows| {
+            let features = &features[start..start + rows.len()];
             let chunk = features.len().div_ceil(threads).max(64);
             std::thread::scope(|scope| -> PyResult<()> {
                 let mut blocks = features.chunks(chunk).zip(rows.chunks_mut(chunk));
@@ -191,33 +244,31 @@ impl PronunciationHmm {
                     })??;
                 }
                 first_result
-            })?;
-            let (path, _, score) =
-                crate::viterbi::search(&states, 0, &rows, scale, f64::INFINITY, 0)
-                    .map_err(PyValueError::new_err)?
-                    .ok_or_else(|| {
-                        PyValueError::new_err("no final path for this utterance within the beam")
-                    })?;
-            Ok((path, score))
+            })
         })
     }
 }
 
 // Reuse Gaussian parameters across a small tile of frames. Each worker owns
 // its output rows and scratch buffers, preserving each frame's reduction order.
-fn score_block(features: &[Vec<f64>], pdfs: &[&DiagGmm], out: &mut [Vec<f64>]) -> PyResult<()> {
+fn score_block<R: AsRef<[f32]>>(
+    features: &[R],
+    pdfs: &[&DiagGmm],
+    out: &mut [Vec<f32>],
+) -> PyResult<()> {
     let mut frames: Vec<_> = (0..32).map(|_| DecoderFrame::default()).collect();
     let mut scratch = Vec::new();
     for (chunk, rows) in features.chunks(32).zip(out.chunks_mut(32)) {
         for (frame, input) in frames.iter_mut().zip(chunk) {
-            frame.set(input)?;
+            frame.set(input.as_ref())?;
         }
         for row in rows.iter_mut() {
+            row.clear();
             row.reserve(pdfs.len());
         }
         for pdf in pdfs {
             for (frame, row) in frames.iter().zip(rows.iter_mut()) {
-                row.push(f64::from(pdf.decoder_score(frame, &mut scratch, -1.)?));
+                row.push(pdf.decoder_score(frame, &mut scratch, -1.)?);
             }
         }
     }

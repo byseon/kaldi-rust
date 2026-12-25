@@ -119,3 +119,41 @@ def test_parallel_sessions_share_only_frozen_hmm(monkeypatch, hmm):
         expected = [decode(i) for i in range(4)]
         with ThreadPoolExecutor(max_workers=4) as workers:
             assert list(workers.map(decode, range(4))) == expected
+
+
+@pytest.mark.parametrize('count', [1, 255, 256, 257, 513, 1030])
+def test_buffer_matches_exhaustive_alignment_across_tiles(hmm, count):
+    from array import array
+
+    data = array('f', (math.sin(i + t) for t in range(count) for i in range(39)))
+    rows = [data[i:i + 39].tolist() for i in range(0, len(data), 39)]
+    pdfs, columns = [2, 0, 1], [1, 2, 0]
+    expected = _native.viterbi_align(FST, columns, hmm.scores(rows, pdfs),
+                                     acoustic_scale=0.1, beam=math.inf)
+    for threads in (1, 2, 4):
+        assert hmm.align_buffer(data.tobytes(), 39, pdfs, FST, columns, 0.1, threads) == expected
+
+
+@pytest.mark.parametrize('tid', [65535, 65536])
+def test_buffer_preserves_wide_ids_and_epsilon_paths(hmm, tid):
+    fst = f'0 1 0 3\n1 1 {tid} 5\n1 2 0 1\n2'
+    path, _ = hmm.align_buffer(bytes(39 * 4 * 257), 39, [0], fst, [0] * tid, 0.1, 1)
+    assert path == [tid] * 257
+
+
+@pytest.mark.parametrize('data,dim', [(b'', 39), (bytes(156), 0), (bytes(155), 39),
+                                       (bytes(152), 38), (bytes(156) + b'\xff' * 156, 39)])
+def test_invalid_feature_buffers(hmm, data, dim):
+    with pytest.raises(ValueError):
+        hmm.align_buffer(data, dim, [0], FST, [0]*3, 0.1, 1)
+
+
+def test_sparse_hash_collisions_keep_first_bucket_tie_order(hmm):
+    # Intern states in numeric order. Only three are active after one frame.
+    # States 1 and 1001 share a bucket, so 1001 must precede 2 on a tie.
+    lines = ['0 1 1 0', '0 2 2 0']
+    lines.extend(f'{i} Infinity' for i in range(3, 1001))
+    lines.extend(['0 1001 3 0', '1001', '2'])
+    fst = '\n'.join(lines)
+    path, _ = hmm.align_buffer(bytes(156), 39, [0], fst, [0]*3, 0.1, 1)
+    assert path == [3]
