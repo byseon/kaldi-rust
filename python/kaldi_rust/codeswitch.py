@@ -963,8 +963,14 @@ def _align_recording(audio, words, *, language_models, entries, entry_sources=No
         _, frame_shift, features = _acoustics(segment, graph, banks, retain_features=False,
                                               features_only=True, **options)
         # JointGraph assigns columns in insertion order. Preserve this mapping.
-        path, total = bank.hmm.align_frames(features[lang].tolist(), [pdf for _, pdf in graph.columns],
-                                            fst, graph.pdf_columns, acoustic_scale, acoustic_threads)
+        matrix = features[lang]
+        args = ([pdf for _, pdf in graph.columns], fst, graph.pdf_columns, acoustic_scale, acoustic_threads)
+        if hasattr(bank.hmm, 'align_buffer'):
+            # One immutable native-endian copy before the decoder releases the GIL.
+            data = matrix.astype('=f4', copy=False).tobytes()
+            path, total = bank.hmm.align_buffer(data, matrix.shape[1], *args)
+        else:
+            path, total = bank.hmm.align_frames(matrix.tolist(), *args)
     else:
         raw, frame_shift, features = _acoustics(segment, graph, banks, retain_features=score_candidates, **options)
         joint = _viterbi_scores(raw, graph.columns, banks, en_frame_bias=en_frame_bias)

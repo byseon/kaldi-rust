@@ -99,17 +99,42 @@ impl Token {
 
 // Kaldi's token hash iterates the buckets in insertion order, then each
 // bucket's items in insertion order. This affects pruning near the beam.
-fn hash_order(ids: &mut [usize], buckets: usize, states: usize) {
-    if states > buckets {
-        let mut ranks = HashMap::new();
-        for &id in ids.iter() {
-            let rank = ranks.len();
-            ranks.entry(id % buckets).or_insert(rank);
+#[derive(Default)]
+struct Scratch {
+    chain: Vec<usize>,
+    tail: Vec<usize>,
+    first: Vec<usize>,
+    stack: Vec<usize>,
+    depth: Vec<usize>,
+}
+fn hash_order(ids: &mut [usize], buckets: usize, states: usize, buf: &mut Scratch) {
+    if states <= buckets {
+        return;
+    }
+    buf.first.clear();
+    buf.chain.resize(states, usize::MAX);
+    buf.tail.resize(buckets, usize::MAX);
+    buf.tail.fill(usize::MAX);
+    for &id in ids.iter() {
+        let b = id % buckets;
+        if buf.tail[b] == usize::MAX {
+            buf.first.push(id)
+        } else {
+            buf.chain[buf.tail[b]] = id
         }
-        ids.sort_by_key(|id| ranks[&(*id % buckets)]);
+        buf.tail[b] = id;
+        buf.chain[id] = usize::MAX;
+    }
+    let mut at = 0;
+    for &head in &buf.first {
+        let mut i = head;
+        while i != usize::MAX {
+            ids[at] = i;
+            at += 1;
+            i = buf.chain[i];
+        }
     }
 }
-
 // Word labels may occur on epsilon arcs, including before or after a frame.
 fn append_word(trace: &mut Vec<(usize, u32)>, previous: usize, label: u32) -> usize {
     if label == 0 {
@@ -125,11 +150,16 @@ fn epsilon_closure(
     ids: &mut Vec<usize>,
     cutoff: f64,
     hash_size: usize,
-    word_trace: &mut Vec<(usize, u32)>,
+    mut word_trace: Option<&mut Vec<(usize, u32)>>,
+    buf: &mut Scratch,
 ) -> Result<(), String> {
-    hash_order(ids, hash_size, states.len());
-    let mut stack = ids.clone();
-    let mut depth = vec![0usize; states.len()];
+    hash_order(ids, hash_size, states.len(), buf);
+    let stack = &mut buf.stack;
+    stack.clear();
+    stack.extend_from_slice(ids);
+    let depth = &mut buf.depth;
+    depth.resize(states.len(), 0);
+    depth.fill(0);
     while let Some(s) = stack.pop() {
         let token = tokens[s];
         if token.cost > cutoff {
@@ -147,16 +177,21 @@ fn epsilon_closure(
                 }
                 tokens[dest] = Token {
                     cost,
-                    word_back: append_word(word_trace, token.word_back, word),
+                    word_back: word_trace.as_deref_mut().map_or(usize::MAX, |trace| {
+                        append_word(trace, token.word_back, word)
+                    }),
                     ..token
                 };
                 stack.push(dest);
             }
         }
     }
-    hash_order(ids, hash_size, states.len());
+    hash_order(ids, hash_size, states.len(), buf);
     Ok(())
 }
+
+mod timing;
+pub(crate) use timing::align_tiles;
 
 type Alignment = (Vec<usize>, f64);
 
@@ -170,6 +205,7 @@ pub(crate) fn search(
     beam: f64,
     min_active: usize,
 ) -> Result<Option<LabeledAlignment>, String> {
+    let mut buf = Scratch::default();
     let mut traces = Vec::new();
     let mut word_trace = Vec::new();
     let mut active = vec![Token::ABSENT; states.len()];
@@ -185,7 +221,8 @@ pub(crate) fn search(
         &mut ids,
         f64::INFINITY,
         hash_size,
-        &mut word_trace,
+        Some(&mut word_trace),
+        &mut buf,
     )?;
     for frame in scores {
         let Some(&best_state) = ids
@@ -248,7 +285,8 @@ pub(crate) fn search(
             &mut next_ids,
             next_cut,
             hash_size,
-            &mut word_trace,
+            Some(&mut word_trace),
+            &mut buf,
         )?;
         for &s in &next_ids {
             let token = &mut next[s];
