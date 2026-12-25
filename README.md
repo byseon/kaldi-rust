@@ -8,6 +8,10 @@
 
 Use kaldi-rust from Python or the command line to align speech with a transcript, train Kaldi acoustic models, and decode recordings.
 
+[Changelog](https://github.com/byseon/kaldi-rust/blob/main/CHANGELOG.md) · [Serving an Aligner](https://github.com/byseon/kaldi-rust/blob/main/docs/deployment.md) · [Performance and reproduction](https://github.com/byseon/kaldi-rust/blob/main/docs/performance.md)
+
+On an M4 Pro, compact alignment reduced median latency from 192 to 137 ms and process peak memory from 1,601 to 614 MiB for a 30.6-second repeated English clip. The [benchmark](https://github.com/byseon/kaldi-rust/blob/main/docs/performance.md) compares a9 and a10 with one acoustic thread.
+
 [![Praat waveform for “Where is my brother now?” with word and phone boundaries.](docs/images/praat.png)](docs/images/praat.png)
 
 The yellow box marks *brother* (1.12–1.42 s). Listen to the full recording, then [play just the word *brother* in Colab](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb).
@@ -18,6 +22,8 @@ The yellow box marks *brother* (1.12–1.42 s). Listen to the full recording, th
 <summary><strong>한국어 사용 안내</strong> · 설치, 음성 정렬, CPU·GPU 학습 예제 펼치기</summary>
 
 “Where is my brother now?”를 듣고 *brother*가 어디서 시작하는지 짐작해 보세요. Colab에서 실행하면 파형 위에 다섯 단어의 경계가 표시됩니다. 단어 하나를 골라 다시 듣거나 Praat용 TextGrid를 내려받을 수 있습니다. [Colab에서 단어 정렬 예제 열기](https://colab.research.google.com/github/byseon/kaldi-rust/blob/main/egs/colab/word_alignment.ipynb)
+
+[버전별 변경 이력](https://github.com/byseon/kaldi-rust/blob/main/CHANGELOG.md) · [서버 배포 가이드](https://github.com/byseon/kaldi-rust/blob/main/docs/deployment.md) · [성능 측정과 재현 방법](https://github.com/byseon/kaldi-rust/blob/main/docs/performance.md)
 
 ### MFA 설치
 

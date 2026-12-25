@@ -1,5 +1,10 @@
 # Documentation
 
+- [Changelog](../CHANGELOG.md) covers public versions and early development.
+- [Deployment](deployment.md) covers model reuse, request limits, scaling and shutdown.
+- [Performance](performance.md) includes measurements and a reproducible benchmark.
+- [Publishing](../.github/PUBLISHING.md) describes release preparation and recovery.
+
 - [Recipe catalog](recipes.md) lists corpus/version paths, upstream entry points and backend coverage.
 - [mini LibriSpeech](mini-librispeech.md) records commands, measured outputs and which implementation ran each stage.
 - [Licensing and distribution](licensing.md) covers the pinned Kaldi license, file-specific terms, package notices and dataset licenses.
